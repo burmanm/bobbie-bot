@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, mock, test } from "node:test";
 import { noteTool } from "../testing.ts";
 import type { AgentStepRequest } from "../types.ts";
 import { createRoutedAgentStep } from "../routed-step.ts";
@@ -32,6 +32,23 @@ after(() => {
   rmSync(base, { recursive: true, force: true });
   rmSync(work, { recursive: true, force: true });
 });
+
+/** The real timer, kept for polling while a test mocks `setTimeout`. */
+const realSetTimeout = globalThis.setTimeout;
+
+/**
+ * Waits until the fake agent has logged its first prompt. Starting the agent
+ * (Node with type stripping) can take longer than a short limit under load,
+ * and a stop before the session exists ends the step during setup, without
+ * a session/cancel, which is not what these tests are about.
+ */
+async function untilPrompted(logged: () => Array<Record<string, unknown>>): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  while (!logged().some((e) => e.prompt)) {
+    if (Date.now() > deadline) throw new Error("the fake agent never got its prompt");
+    await new Promise((r) => realSetTimeout(r, 10));
+  }
+}
 
 let logSeq = 0;
 function setup(scenario: string, extra: { abortGraceMs?: number } = {}) {
@@ -122,7 +139,17 @@ describe("ACP agent step", () => {
 
   test("a timeout cancels the session and the step ends as a timeout", async () => {
     const { step, request, logged } = setup("hang");
-    const result = await step.run(request({ limits: { timeoutMs: 500, maxTurns: 10 } }));
+    // The step's clock is mocked so the timeout fires only once the prompt is in flight.
+    mock.timers.enable({ apis: ["setTimeout"] });
+    let result;
+    try {
+      const running = step.run(request({ limits: { timeoutMs: 500, maxTurns: 10 } }));
+      await untilPrompted(logged);
+      mock.timers.tick(500);
+      result = await running;
+    } finally {
+      mock.timers.reset();
+    }
     assert.equal(result.outcome, "timeout");
     assert.equal(result.stoppedBy, "timeout");
     assert.equal(result.error, undefined);
@@ -137,10 +164,12 @@ describe("ACP agent step", () => {
   });
 
   test("an agent that ignores cancel is killed after the grace period", async () => {
-    const { step, request } = setup("deaf", { abortGraceMs: 300 });
+    const { step, request, logged } = setup("deaf", { abortGraceMs: 300 });
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 300);
-    const result = await step.run(request({ signal: controller.signal }));
+    const running = step.run(request({ signal: controller.signal }));
+    await untilPrompted(logged);
+    controller.abort();
+    const result = await running;
     assert.equal(result.outcome, "cancelled");
     assert.equal(result.error?.message, "ACP agent did not settle after cancel");
   });

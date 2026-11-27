@@ -722,6 +722,8 @@ async function drive<T extends OutputTool>(
 
   let promptError: string | undefined;
   let settledInGrace = true;
+  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  let raceOver = false;
   try {
     const prompting = session.prompt(request.prompt, { expandPromptTemplates: false }).then(
       () => "done" as const,
@@ -731,11 +733,20 @@ async function drive<T extends OutputTool>(
       },
     );
     // After an abort pi normally settles at once; do not hang if it does not.
+    // The grace timer stays referenced: when nothing else holds the event
+    // loop open (a provider call that ignores the abort and has no socket),
+    // an unref'd timer would let Node exit with the step never settled. It
+    // is cleared below so that it does not outlive the step either.
     const grace = stopped.then(
-      () => new Promise<"grace">((resolve) => setTimeout(() => resolve("grace"), options.abortGraceMs ?? 10_000).unref()),
+      () =>
+        new Promise<"grace">((resolve) => {
+          if (!raceOver) graceTimer = setTimeout(() => resolve("grace"), options.abortGraceMs ?? 10_000);
+        }),
     );
     settledInGrace = (await Promise.race([prompting, grace])) === "done";
   } finally {
+    raceOver = true;
+    clearTimeout(graceTimer);
     clearTimeout(timeout);
     clearTimeout(idleTimer);
     request.signal?.removeEventListener("abort", onCancel);
