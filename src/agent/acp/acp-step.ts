@@ -348,13 +348,27 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
   /**
    * Resolves with the request's result, or with "stopped" when a limit or
    * cancellation stopped the step and the agent did not answer within the
-   * grace period (it is killed in `finally`).
+   * grace period (it is killed in `finally`). The grace timer is
+   * referenced, so that the step settles even when nothing else holds the
+   * event loop open, and cleared once the race is over.
    */
   const untilStopped = async <R>(p: Promise<R>): Promise<R | "stopped"> => {
-    const grace = stopped.then(() => new Promise<"stopped">((r) => setTimeout(() => r("stopped"), options.abortGraceMs ?? 10_000).unref()));
-    const r = await Promise.race([p, grace]);
-    if (r === "stopped") settled = false;
-    return r;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let over = false;
+    const grace = stopped.then(
+      () =>
+        new Promise<"stopped">((r) => {
+          if (!over) timer = setTimeout(() => r("stopped"), options.abortGraceMs ?? 10_000);
+        }),
+    );
+    try {
+      const r = await Promise.race([p, grace]);
+      if (r === "stopped") settled = false;
+      return r;
+    } finally {
+      over = true;
+      clearTimeout(timer);
+    }
   };
   /** Before a session exists there is nothing to cancel, so setup stops at once. */
   const setupStopped = new Promise<"stopped">((r) => void stopped.then(() => r("stopped")));
