@@ -171,6 +171,23 @@ justified by it.
   repeats across bots and humans.
 - Per-area `REVIEW.md`.
 
+Most of this was built before the phase started: the verifier step with
+`submit_verdict`, mechanical grounding, the re-check of this bot's open
+threads with "Verified fixed" / "Still open" replies, resolving its own
+fixed threads and the incremental scope came with the pipeline in R-1
+(2026-11-18; S-5, S-6, S-7, Q-9), and per-area `REVIEW.md` (skip paths and
+nit caps per directory, A-5) on 2026-11-20. The steps below are what was
+still missing.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Base merged into the PR since the last review → full scope ([S-1](03-review-pipeline.md#s-1--intake)) | A merge of the base branch gives a full review with the reason recorded; the author's own commits still give an incremental one |
+| 2 | No repeats of this bot's own earlier findings ([S-6](03-review-pipeline.md#s-6--reconcile), I-2 #9) | A finding re-raised with a new fingerprint on the lines of the bot's earlier thread (open, answered or resolved without a fix) is a duplicate; one on a thread verified fixed in this run is posted |
+| 3 | Where an unverified Important finding goes, as an option ([Q-8](#decided-2026-11-15)) | `post` (as now) or `summary`; set in `settings.json`, by flag and by an eval variant; with `summary` the finding is listed in the summary, opens no thread, and the record says so |
+| 4 | The verifier's effect in the eval ([E-3](05-evaluation.md#e-3--metrics)) | Per variant: findings refuted inside the bot, how many of them would have hit an expected issue, and published findings labelled `wrong` |
+
 Exit: `wrong` share lower than the R-3 baseline with no known-bad case
 lost; rounds-to-pass not higher.
 
@@ -430,3 +447,16 @@ until the owner decides otherwise.
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
 | Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
 | Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? | Default until answered: recorded as an estimate in its own unit, never added to dollar totals as billed |
+| Q-28 | How close must a finding be to count? The eval's hit and production's missed finding use different rules | **As built:** an eval hit needs line overlap with the expected issue, no tolerance ([E-3](05-evaluation.md#e-3--metrics)); a human thread is not "missed" when a bot finding is on the same file within 3 lines, compared at the comment's original lines ([O-1](10-metrics.md#o-1--what-is-measured)) |
+| Q-29 | Does a partial eval run (deadline reached, a step not run) count? | **As built:** as failed: it hits nothing but counts in every denominator and in cost ([E-3](05-evaluation.md#e-3--metrics)) |
+| Q-30 | Does a Nit at an expected Important issue's place count as an Important hit? | **As built:** no; it counts for known-bad hit only ([E-3](05-evaluation.md#e-3--metrics)) |
+| Q-31 | Should a replay also cover later rounds (incremental scope, re-checks of earlier findings)? | **As built:** every replay is a first-round full review, with the bot's earlier comments hidden; rounds are measured online only ([E-4](05-evaluation.md#e-4--replay-harness)) |
+| Q-32 | Should the eval use the dependency source cache by default? | **As built:** off unless `--modcache` is given, so a replay does not depend on the machine; claims about library code then cannot be checked against the source ([E-4](05-evaluation.md#e-4--replay-harness)) |
+| Q-33 | Where does a case's knowledge come from: a recorded knowledge SHA, or the case's base tree? | **As built:** the base tree (D-7); a knowledge version under test is a directory in a variant, not a git ref ([E-2](05-evaluation.md#e-2--corpus)) |
+| Q-34 | Which week does a PR count in, and are open PRs in any week? | **As built:** the ISO week (Monday, UTC) of its merge or close; open PRs are in no week, only in an "open now" count ([Aggregates](10-metrics.md#aggregates)) |
+| Q-35 | Are rounds to pass and timings over merged PRs only? | **As built:** yes; closed-unmerged PRs are in every other number ([Aggregates](10-metrics.md#aggregates)) |
+| Q-36 | Whose `[wrong]` / `[intentional]` / `[not-worth-it]` replies count in the report's outcome shares? | **As built:** everyone's, the PR author's and bots' included, over findings with an outcome; L-8's maintainer-only rule applies to the learn job only ([Aggregates](10-metrics.md#aggregates)) |
+| Q-37 | What says a thread "led to a change"? | **As built:** GitHub's `isOutdated`, so any edit of the commented lines counts, also one unrelated to the comment ([O-1](10-metrics.md#o-1--what-is-measured), [L-2](04-learning-loop.md#l-2--signals)) |
+| Q-38 | Is a run that only replied to threads a round? | **As built:** it counts as a run that published but not as a round ([O-1](10-metrics.md#o-1--what-is-measured)) |
+| Q-39 | When did the author push next, with no push event in GitHub's timeline? | **As built:** the earliest of a force push, a commit dated after the bot's review (a date the author sets), and a run record of a newer head: an estimate ([O-1](10-metrics.md#per-pr-timings)) |
+| Q-40 | Does "nothing to fix" ignore Pre-existing findings? | **As built:** yes, they are not the PR's to fix ([Aggregates](10-metrics.md#aggregates)) |
