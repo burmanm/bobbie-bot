@@ -1,0 +1,13 @@
+diff --git a/pkg/greet/greet.go b/pkg/greet/greet.go
+index 5469a3a..8a5cbc2 100644
+--- a/pkg/greet/greet.go
++++ b/pkg/greet/greet.go
+@@ -4,3 +4,8 @@ package greet
+ func Hello(name string) string {
+ 	return "Hello, " + name
+ }
++
++// Goodbye says goodbye to name.
++func Goodbye(name string) string {
++	return "Goodbye, " + name
++}

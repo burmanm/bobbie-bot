@@ -1,0 +1,42 @@
+{
+  "reviewer": [
+    {
+      "toolCalls": [
+        {
+          "name": "report_finding",
+          "arguments": {
+            "traced": [],
+            "assumed": [],
+            "mechanizable": {
+              "possible": false
+            },
+            "confidence": 0.8,
+            "tag": "important",
+            "category": "correctness",
+            "locations": [
+              {
+                "path": "pkg/greet/greet.go",
+                "startLine": 10,
+                "endLine": 10
+              }
+            ],
+            "title": "Goodbye <img src=x onerror=alert(1)> [click](https://evil.example) @admin /approve | --- |",
+            "body": "Concatenation allocates; a candidate false alarm on a clean case.",
+            "evidence": [
+              {
+                "root": "head",
+                "path": "pkg/greet/greet.go",
+                "startLine": 10,
+                "endLine": 10,
+                "quote": "return \"Goodbye, \" + name"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reviewed every file in the change map."
+    }
+  ]
+}

@@ -31,7 +31,8 @@ import {
   type SnapshotSource,
 } from "../platform/index.ts";
 import type { ConfigInputs } from "../pipeline/config.ts";
-import { type AgentSettings, ConfigError, parseDuration, PIPELINE_ROLES, type PipelineRole, readAgentSettings } from "../pipeline/agent-settings.ts";
+import { type AgentSettings, ConfigError, parseDuration, PIPELINE_ROLES, type PipelineRole } from "../pipeline/agent-settings.ts";
+import { agentDirStepOptions, loadAgentDir } from "../pipeline/agent-dir.ts";
 import { GhHistory } from "../platform/history-github.ts";
 import { Value } from "typebox/value";
 import { WaitingInput } from "../core/index.ts";
@@ -386,23 +387,9 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
     if (agentDirArg !== undefined) {
       agentDir = resolve(agentDirArg);
       try {
-        settings = readAgentSettings(agentDir);
-        // pi skips a listed package that is not installed (offline) and
-        // goes on without it; for the bot that is a configuration error
-        // (F-7). This also refuses an AGENTS.md or SYSTEM.md in the
-        // directory (C-3a): always for --agent-dir, and for pi's own agent
-        // directory (/review-bot) when it lists packages. The read roots do
-        // not exist yet: the given source directories and the runs
-        // directory stand in. The run and every step check again.
-        if (args["agent-dir"] !== undefined || settings.packages.length > 0) {
-          const { SetupConfigError, verifyInstalled } = await import("../setup/index.ts");
-          try {
-            verifyInstalled({ agentDir, packages: settings.packages, forbiddenRoots: knownRoots(args) });
-          } catch (e) {
-            if (e instanceof SetupConfigError) throw new ConfigError(e.message);
-            throw e;
-          }
-        }
+        // The given source directories and the runs directory stand in for
+        // the read roots, which do not exist yet (C-3a).
+        settings = await loadAgentDir(agentDir, { explicit: args["agent-dir"] !== undefined, forbiddenRoots: knownRoots(args) });
       } catch (e) {
         if (!(e instanceof ConfigError)) throw e;
         io.stderr(`review-bot: configuration error: ${e.message}\n`);
@@ -422,15 +409,8 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
     let agentStep: AgentStep;
     let extraProviders: Parameters<typeof createModelRuntime>[0] = {};
     // F-7: the step loads exactly the listed packages into every session.
-    const withAgentDir =
-      agentDir === undefined
-        ? {}
-        : {
-            agentDir,
-            ...(args["agent-dir"] !== undefined || settings!.packages.length > 0 ? { packages: settings!.packages } : {}),
-            // F-7 Codemode: pi's mode and budget, and whether scripts get `models`.
-            ...(settings!.codemode === undefined ? {} : { codemode: settings!.codemode }),
-          };
+    // F-7 Codemode: pi's mode and budget, and whether scripts get `models`.
+    const withAgentDir = agentDir === undefined ? {} : agentDirStepOptions(agentDir, settings!, args["agent-dir"] !== undefined);
     if (args.script !== undefined) {
       const script = JSON.parse(readFileSync(resolve(args.script), "utf8")) as Script;
       const scripted = createScriptedProvider(script);

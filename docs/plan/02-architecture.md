@@ -121,6 +121,11 @@ branch ([D-7](README.md#key-decisions)).
   guidelines instead.
 - The run record stores the base SHA the knowledge was read from, so any
   run can be reproduced.
+- **Organization rules repository (planned, [R-9](07-roadmap.md#r-9--central-rules),
+  [D-20](README.md#key-decisions)).** Organization-wide and per-repository
+  rules kept in one repository per organization, changed only by merged
+  pull requests, read at a SHA the run record stores. They add to the files
+  above; the repository's own `REVIEW.md` wins on conflict.
 
 ## A-6 — Run record
 
@@ -195,6 +200,26 @@ Store implementations behind one interface:
 |---|---|
 | **Reports repository per organization** (default) — one JSON file per record, committed by the harvest job | Matches the review process's cheapest reporting option and its rule that nothing is shared across organizations. No infrastructure |
 | Object storage bucket | Organizations that prefer it, or when volume outgrows a git repository |
+
+As built (R-3 steps 1–2): the reports repository holds, per reviewed
+repository and reviewer, `runs/pr-<N>/<run id>-<hash>.json` (content-
+addressed, so a re-run attempt that shares a run ID is kept and a repeated
+harvest writes nothing), `outcomes/pr-<N>.json` and `metrics/pr-<N>.json`
+(rewritten while the PR changes; O-1), and `harvest.json` (the artifact
+cursor and the PRs still open).
+The harvest takes an artifact only from the review workflow file on an
+event that runs the base branch's copy of it (H-77).
+
+The harvest is not tied to the reviewed repository's workflow. It runs in
+three places with the same command and store layout: the reviewed
+repository's own workflow (its `GITHUB_TOKEN`); the reports repository's
+workflow, harvesting a list of repositories of its owner with a read-only
+App token; or a workstation, with the user's token (read-only client, C-5,
+H-79), for repositories in any organizations. One store can therefore hold
+a family of repositories (for example controller-runtime operators across
+organizations), which is what lets a lesson seen in one inform the shared
+guidelines of all (L-1 level 5). A store spanning organizations is the
+operator's own, outside the per-organization default above.
 
 If the store is unavailable, nothing on a PR is affected, and the findings
 themselves are still recoverable from GitHub comments. What would be lost is

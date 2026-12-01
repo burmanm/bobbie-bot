@@ -1,0 +1,13 @@
+{
+  "repo": "example/greet",
+  "number": 3,
+  "title": "greet: add Goodbye",
+  "body": "## Intent\nAdd `Goodbye`.\n",
+  "author": { "login": "dev", "type": "User" },
+  "labels": [],
+  "draft": false,
+  "baseSha": "3333333333333333333333333333333333333333",
+  "headSha": "4444444444444444444444444444444444444444",
+  "baseRef": "main",
+  "headRef": "goodbye"
+}

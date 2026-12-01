@@ -1,0 +1,42 @@
+{
+  "reviewer": [
+    {
+      "toolCalls": [
+        {
+          "name": "report_finding",
+          "arguments": {
+            "traced": [],
+            "assumed": [],
+            "mechanizable": {
+              "possible": false
+            },
+            "confidence": 0.8,
+            "tag": "important",
+            "category": "correctness",
+            "locations": [
+              {
+                "path": "pkg/cache/cache.go",
+                "startLine": 24,
+                "endLine": 24
+              }
+            ],
+            "title": "Get returns a miss for fresh entries and a hit for expired ones",
+            "body": "The condition is inverted: now.Before(e.expires) is true while the entry is fresh, so Get reports a miss until the entry expires and a hit afterwards.",
+            "evidence": [
+              {
+                "root": "head",
+                "path": "pkg/cache/cache.go",
+                "startLine": 24,
+                "endLine": 24,
+                "quote": "if !ok || now.Before(e.expires) {"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reviewed every file in the change map."
+    }
+  ]
+}

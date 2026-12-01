@@ -4,9 +4,12 @@
  *
  * Identity (C-5): the token is a GitHub App installation token — either the
  * Actions `GITHUB_TOKEN` or a token the workflow minted for the App. The bot
- * never holds an App key and never accepts a personal access token or a
+ * never holds an App key and never posts with a personal access token or a
  * user-to-server token: their comments are not Bot-authored, which breaks
- * own-comment recognition (S-7), and they cannot create check runs.
+ * own-comment recognition (S-7), and they cannot create check runs. A
+ * read-only client (`readOnly`, the harvest) accepts a user token, and then
+ * refuses every request that is not a read: REST other than GET, a GraphQL
+ * mutation or subscription.
  *
  * Retry (S-9): rate limits (429, 403 with an exhausted or secondary limit,
  * GraphQL `RATE_LIMITED`) wait as GitHub asks, up to a bound; transient
@@ -42,6 +45,25 @@ export interface GitHubClientOptions {
   /** Per-request timeout (default 60 s). */
   timeoutMs?: number;
   log?: (line: string) => void;
+  /**
+   * Reads only (C-5): accept a user token too, and refuse any REST method
+   * but GET and any GraphQL document with a mutation or subscription. For
+   * the harvest, which may run on a workstation with the user's token.
+   */
+  readOnly?: boolean;
+}
+
+export class ReadOnlyError extends Error {
+  override name = "ReadOnlyError";
+}
+
+/** Whether a GraphQL document can only read: no mutation or subscription keyword outside comments and strings. */
+export function isReadOnlyGraphQL(document: string): boolean {
+  const code = document
+    .replace(/"""[\s\S]*?"""/g, " ")
+    .replace(/"(?:[^"\\\n]|\\.)*"/g, " ")
+    .replace(/#[^\n]*/g, " ");
+  return !/\b(mutation|subscription)\b/.test(code);
 }
 
 export class GitHubApiError extends Error {
@@ -136,9 +158,15 @@ export class GitHubClient {
   private readonly baseDelayMs: number;
   private readonly timeoutMs: number;
   private readonly log: (line: string) => void;
+  readonly readOnly: boolean;
 
   constructor(o: GitHubClientOptions) {
-    assertInstallationToken(o.token);
+    this.readOnly = o.readOnly === true;
+    if (this.readOnly) {
+      if (o.token.trim() === "") throw new Error("the GitHub token is empty");
+    } else {
+      assertInstallationToken(o.token);
+    }
     this.token = o.token;
     this.apiUrl = (o.apiUrl ?? "https://api.github.com").replace(/\/+$/, "");
     this.graphqlUrl = o.graphqlUrl ?? `${this.apiUrl}/graphql`;
@@ -176,6 +204,7 @@ export class GitHubClient {
     const idempotent = o.idempotent ?? (method === "GET" || method === "PATCH");
     const url = this.url(path);
     const shown = GitHubClient.show(path);
+    if (this.readOnly) this.assertRead(method, url, o.body);
     const headers: Record<string, string> = {
       Accept: o.accept ?? "application/vnd.github+json",
       Authorization: `Bearer ${this.token}`,
@@ -235,6 +264,17 @@ export class GitHubClient {
     }
   }
 
+  /** A read-only client sends GETs and GraphQL queries only (C-5). */
+  private assertRead(method: string, url: string, body: unknown): void {
+    if (method === "GET") return;
+    if (method === "POST" && url === this.graphqlUrl) {
+      const query = (body as { query?: unknown } | undefined)?.query;
+      if (typeof query === "string" && isReadOnlyGraphQL(query)) return;
+      throw new ReadOnlyError("a read-only GitHub client sends no GraphQL mutation or subscription (C-5)");
+    }
+    throw new ReadOnlyError(`a read-only GitHub client sends no ${method} request (C-5)`);
+  }
+
   /** After an ambiguous failure: may the request be repeated? Returns the probed result, if any. */
   private async ambiguous<T>(idempotent: boolean, probe: (() => Promise<T | undefined>) | undefined, err: Error): Promise<T | undefined> {
     if (idempotent) return undefined;
@@ -264,6 +304,46 @@ export class GitHubClient {
 
   async get<T>(path: string, o: RequestOptions<T> = {}): Promise<T> {
     return (await this.request<T>("GET", path, o)).data;
+  }
+
+  /**
+   * A binary that GitHub serves as a redirect to storage (a workflow
+   * artifact's zip). The token goes only with the API request; the redirect
+   * target, which must be https, is fetched without it. At most `maxBytes`
+   * are read. Transient failures are retried like any GET.
+   */
+  async download(path: string, maxBytes: number): Promise<Buffer> {
+    const url = this.url(path);
+    const shown = GitHubClient.show(path);
+    for (let attempt = 1; ; attempt++) {
+      const last = attempt >= this.maxAttempts;
+      try {
+        const res = await this.fetchImpl(url, {
+          method: "GET",
+          redirect: "manual",
+          headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${this.token}`, "User-Agent": "review-bot", "X-GitHub-Api-Version": "2022-11-28" },
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        let body: Response = res;
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel().catch(() => {});
+          const location = res.headers.get("location");
+          if (location === null) throw new GitHubApiError("GET", shown, res.status, "redirect without a location");
+          const target = new URL(location, url);
+          if (target.protocol !== "https:" && target.origin !== this.origin) throw new GitHubApiError("GET", shown, res.status, "redirect to a non-https location");
+          body = await this.fetchImpl(target.href, { method: "GET", headers: { "User-Agent": "review-bot" }, signal: AbortSignal.timeout(this.timeoutMs) });
+        }
+        if (!body.ok) {
+          await body.body?.cancel().catch(() => {});
+          throw new GitHubApiError("GET", shown, body.status, "download failed");
+        }
+        return await readCapped(body, maxBytes, shown);
+      } catch (e) {
+        const transient = !(e instanceof GitHubApiError) || TRANSIENT.has(e.status);
+        if (!transient || e instanceof DownloadTooLargeError || last) throw e;
+        await this.backoff(attempt, `GET ${shown} ${(e as Error).message}`);
+      }
+    }
   }
 
   /** All items of a list endpoint, following `Link: rel="next"` (bounded). */
@@ -310,7 +390,8 @@ export class GitHubClient {
  * A client from the environment: the token from `GH_TOKEN`, else
  * `GITHUB_TOKEN` (the same precedence as `gh`, which reads the snapshots
  * with it): the Actions token, or an App installation token the workflow
- * put there. Also `GITHUB_API_URL`, `GITHUB_GRAPHQL_URL`.
+ * put there; with `readOnly`, a user's token too. Also `GITHUB_API_URL`,
+ * `GITHUB_GRAPHQL_URL`.
  */
 export function gitHubClientFromEnv(
   env: Record<string, string | undefined>,
@@ -318,7 +399,11 @@ export function gitHubClientFromEnv(
 ): GitHubClient {
   const token = env.GH_TOKEN?.trim() ? env.GH_TOKEN : env.GITHUB_TOKEN;
   if (token === undefined || token.trim() === "") {
-    throw new Error("neither GH_TOKEN nor GITHUB_TOKEN is set: give the Actions GITHUB_TOKEN or a GitHub App installation token (C-5)");
+    throw new Error(
+      o.readOnly
+        ? "neither GH_TOKEN nor GITHUB_TOKEN is set: give a token that can read the repository's Actions artifacts and pull requests (for example GH_TOKEN=$(gh auth token))"
+        : "neither GH_TOKEN nor GITHUB_TOKEN is set: give the Actions GITHUB_TOKEN or a GitHub App installation token (C-5)",
+    );
   }
   return new GitHubClient({
     ...o,
@@ -326,4 +411,31 @@ export function gitHubClientFromEnv(
     ...(env.GITHUB_API_URL ? { apiUrl: env.GITHUB_API_URL } : {}),
     ...(env.GITHUB_GRAPHQL_URL ? { graphqlUrl: env.GITHUB_GRAPHQL_URL } : {}),
   });
+}
+
+export class DownloadTooLargeError extends GitHubApiError {
+  override name = "DownloadTooLargeError";
+}
+
+async function readCapped(res: Response, maxBytes: number, shown: string): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new DownloadTooLargeError("GET", shown, res.status, `larger than ${maxBytes} bytes`);
+  }
+  if (res.body === null) return Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new DownloadTooLargeError("GET", shown, res.status, `larger than ${maxBytes} bytes`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
 }

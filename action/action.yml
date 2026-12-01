@@ -3,7 +3,7 @@
 # part. Pin it by full commit SHA. Setup and the security model:
 # docs/installing.md.
 #
-# gate, setup, review, complete-check, remove-label run in a locked-down container:
+# gate, setup, review, complete-check, remove-label, harvest run in a locked-down container:
 # the prebuilt image named by digest in action/image.lock (published by
 # .github/workflows/action-image.yml with provenance), so the jobs download
 # nothing but that image (C-4 "The action image"). Without a digest there,
@@ -13,12 +13,12 @@
 # setup installs the agent directory's packages in a job with no secret and
 # no token (F-7, C-4); it is the only container that downloads anything.
 name: review-bot
-description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label)
+description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label, harvest)
 author: review-bot
 
 inputs:
   command:
-    description: "gate | prepare | setup | review | complete-check | remove-label"
+    description: "gate | prepare | setup | review | complete-check | remove-label | harvest"
     required: true
   token:
     description: >-
@@ -167,6 +167,30 @@ inputs:
   modcache-max-mb:
     description: The module cache is dropped above this size
     default: "3072"
+  store-dir:
+    description: >-
+      harvest: the store, a directory in the workspace (relative path), for
+      example a subdirectory of the checked-out reports repository (A-7).
+      Mounted read-write; nothing else of the checkout is.
+    default: ""
+  since:
+    description: "harvest: harvest artifacts created from this ISO time (UTC) instead of where the last harvest stopped"
+    default: ""
+  workflow:
+    description: "harvest: the review workflow file whose artifacts are harvested"
+    default: .github/workflows/review-bot.yml
+  human-label:
+    description: >-
+      harvest: the label that hands a PR to people, for the metrics timings
+      (Q-18); default review/human
+    default: ""
+  repos:
+    description: >-
+      harvest: the repositories to harvest (owner/name, separated by spaces
+      or newlines) instead of repo, for a harvest run from the reports
+      repository. The token must read each one (actions: read,
+      pull-requests: read).
+    default: ""
   work-dir:
     description: Working directory shared by the steps of one job (default $RUNNER_TEMP/review-bot)
     default: ""
@@ -275,5 +299,10 @@ runs:
         RB_IGNORE_CI: ${{ inputs.ignore-ci }}
         RB_WAITING: ${{ inputs.waiting }}
         RB_NO_HISTORY: ${{ inputs.no-history }}
+        RB_STORE_DIR: ${{ inputs.store-dir }}
+        RB_SINCE: ${{ inputs.since }}
+        RB_WORKFLOW: ${{ inputs.workflow }}
+        RB_REPOS: ${{ inputs.repos }}
+        RB_HUMAN_LABEL: ${{ inputs.human-label }}
         RB_WORK_DIR: ${{ inputs.work-dir }}
       run: '"$GITHUB_ACTION_PATH/run.sh" run'

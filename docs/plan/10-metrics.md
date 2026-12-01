@@ -47,6 +47,31 @@ reading GitHub after the fact.
 the verifier and grounding; *rejected by people* (per PR) measures noise
 that got through.
 
+As built (R-3 step 3, `src/core/pr-metrics.ts`): the harvest writes
+`metrics/pr-<N>.json` per PR, next to its outcomes, in the shared report
+envelope (`kind: "pr-metrics"`). Where the table leaves a choice:
+
+- *Runs that published*: the run posted anything (review, inline comment,
+  reply). Runs in total are split into published, skipped (check
+  `skipped`, gate records included), failed (`neutral`, nothing posted)
+  and quiet (`success`, nothing posted).
+- *Rounds*: the bot's reviews on the PR's timeline that a run record lists;
+  a run that only replied is not a round.
+- *Cost*: steps with incomplete usage (an ACP agent that reports none, a
+  timed-out call) add 0, so the record keeps their count and
+  `complete: false`; the sum is then a lower bound, and `billed` is false.
+- *Human comments*: threads whose root is not by a Bot; "led to a change"
+  is GitHub's `isOutdated`, the same signal as a finding's `fixed`.
+- *Missed findings*: a changed human thread with no finding the bot
+  published on the same file within 3 lines (a file-level comment: in the
+  file). The human comment's original lines are compared with the
+  finding's lines at the head the bot reviewed, so a large edit between
+  the two can shift them. A miss where the bot had proposed a finding and
+  dropped it (verifier, grounding, cap) is marked `droppedNearby`. Escaped
+  bugs from `Follow-up to: #N` are not read yet.
+- The record also lists the runs' served models and method-skill hashes,
+  for the aggregates' breakdown. No login is stored (O-4).
+
 ### Per PR, timings
 
 Built from the PR's timeline. The **human-approval request** is the moment
@@ -68,6 +93,18 @@ configurable because the review process owns it
 A PR that is closed without merging keeps its timings up to the close and
 is reported separately. Time a PR spends as draft is excluded.
 
+As built: the timeline is read with the threads (GraphQL `timelineItems`).
+*Ready* is the creation time, or the first ready-for-review of a PR opened
+as draft. The human-approval request is the first `review/human` label
+(`--human-label`, `REVIEW_BOT_HUMAN_LABEL`), else the first review request
+to a user or team. GitHub has no push event outside force pushes, so the
+author's next push is the earliest of a force push, a commit dated after the
+bot's review (the author sets that date), and a run record of another head
+first seen after it: an estimate. *Went back to the author* counts reviews
+by people other than the author that request changes after the request.
+Human review time is set only for a merged PR. Per-run runner queue time
+(Actions jobs API) is not read yet.
+
 ### Aggregates
 
 Per repository and per week: medians and p90 of the above, outcome shares
@@ -75,6 +112,38 @@ Per repository and per week: medians and p90 of the above, outcome shares
 Important finding, share of PRs where the bot found nothing to fix, missed
 findings per PR. Broken down by served model and by method-skill hash, so a
 model change or a method change shows up as a step in the series.
+
+As built (R-3 step 4, `src/core/report.ts`, `review-bot report`): the
+report is computed from the stored metrics and outcome records alone, as
+JSON in the shared envelope (`kind: "report"`) and Markdown rendered from
+it. Where the text above leaves a choice:
+
+- *Week*: the ISO week (Monday, UTC) of the PR's merge or close. Open PRs
+  are in no week, since their numbers still change; they appear only as an
+  "open now" count of PRs, published findings and open threads. `--since`
+  starts at the Monday of its week, so the first week is whole.
+- *Medians and p90*: nearest rank, so each is an observed value.
+- *Rounds to pass* and *timings*: merged PRs only. Closed-unmerged PRs
+  are counted and are in every other number. Author turnaround has one
+  value per round.
+- *Outcome shares*: of the published findings with an outcome, so the five
+  add to 1; findings still open when the PR ended are counted, in no
+  share. Every actor counts; L-8's maintainer-only rule is for the learn
+  job's thresholds.
+- *Cost per PR* is the mean over the week's PRs, with p50 and p90 in the
+  JSON; *per Important* is the week's cost over its published Important
+  findings. A cost that includes steps with no usage is shown as a lower
+  bound (`≥`).
+- *Nothing to fix*: a PR the bot reviewed (at least one round) with no
+  published Important or Nit finding; pre-existing findings are not the
+  PR's to fix.
+- *By model, by method*: O-5's per-PR keys. A PR's served models,
+  reviewer and verifier together, are one key (`a+b`); its method hash is
+  `mixed` when its runs had several.
+- *Text*: model ids, hashes and missed-finding paths (from PR threads) are
+  shown only as code spans (H-51). Outcome reasons are not in the report.
+- `generatedAt` is the newest stored record's, not the clock's, so
+  rebuilding from the same store gives the same bytes.
 
 ## O-2 — How the numbers are collected
 
@@ -115,7 +184,9 @@ inputs and an optional export at the end.**
    harvest workflow, which runs on the default branch and never touches PR
    content. The store remains the source of truth; a failed export is
    retried on the next harvest, and the metrics can be rebuilt from the
-   store at any time.
+   store at any time. The series, their names and labels are in
+   [O-5](#o-5--prometheus-series); which delivery comes first is
+   [Q-26](07-roadmap.md#open).
 
 Retention: run records older than artifact retention survive only in the
 store, so a harvest gap longer than 90 days loses per-run detail (not the
@@ -147,3 +218,221 @@ but:
   automatically. Cost limits are safety limits, configured separately.
 - **Not per person.** Timings are reported per repository and PR, never
   ranked by author or reviewer.
+
+## O-5 — Prometheus series
+
+How the O-1 metrics look in Prometheus, whichever way they get there
+(O-2 point 4, [Q-26](07-roadmap.md#open)). Names follow Prometheus'
+naming and instrumentation practices and its OpenTelemetry guide; the
+OTel names are chosen so that the default OTLP translation gives the same
+names. No exporter exists yet: this is the contract the `MetricsSink`
+step builds to.
+
+### Source and time
+
+- **Recomputed from the store on each export.** Every series is computed
+  from the stored per-PR metrics records, outcomes and run records
+  (O-2 point 3). The exporter keeps no state of its own; the store stays
+  the source of truth.
+- **Counters are cumulative totals over the stored history.** While
+  records are only added they only grow. A rewrite can lower one: a
+  backfill with `harvest --pr`, a definition change that rewrites closed
+  PRs' records, a late reply that moves an outcome, a closed PR that is
+  reopened. Prometheus reads a drop as a counter reset, so `rate()` and
+  `increase()` over that point overstate. That is accepted: such rewrites
+  are rare, and the report ([R-3](07-roadmap.md#r-3--measurement) step 4)
+  is exact.
+- **The sample time is the export time, not the event time.** A PR merged
+  in week 47 and harvested in week 48 adds to the counter in week 48.
+  Questions about event time ("PRs merged in week 47", "median bot phase
+  in November") are answered by the store and the report, not by
+  Prometheus. Prometheus answers "what is the trend, and did something
+  just change".
+- **One exporter per store.** Two exporters of the same store (the
+  reviewed repository's harvest and the reports repository's) would write
+  the same series with different values. Only the harvest that commits
+  the store exports.
+
+### Naming
+
+| Rule | Applied |
+|---|---|
+| One-word application prefix, snake_case | `review_bot_` |
+| Base units, plural unit suffix last | `_seconds`; ratios as 0–1 (`_ratio`), never percent |
+| Counters end in `_total` | after the unit: `review_bot_cost_usd_total` |
+| Unix times | `_timestamp_seconds` |
+| Metadata | `_info`, value 1 |
+| No procedurally generated names | one fixed list, below |
+| Currency | Prometheus defines no base unit for money, so the currency is spelled out: `_usd`. USD because that is what providers bill (A-6) |
+
+OTel instrument names are the Prometheus name without the unit and type
+suffixes, with dots between word groups, since the translation turns dots
+into underscores: `review_bot.run.duration` with unit `s` becomes
+`review_bot_run_duration_seconds`; `review_bot.runs` with unit `{run}`, a
+monotonic cumulative Sum, becomes `review_bot_runs_total`. Counts use a
+curly-brace unit (`{run}`, `{finding}`, `{token}`), which the translation
+drops. Cost keeps `usd` in the name, with unit `{USD}`:
+`review_bot.cost_usd` becomes `review_bot_cost_usd_total`. Durations and
+timestamps use unit `s`. Temporality is cumulative.
+
+### Labels
+
+| Label | Values | On |
+|---|---|---|
+| `repo` | `owner/name` | every series |
+| `reviewer` | `<name>` of `ai-review/<name>` (C-2) | every series |
+| `result` | `published`, `skipped`, `failed`, `quiet` (O-1 "As built") | runs |
+| `role` | `reviewer`, `verifier`, `learner` | steps, cost, tokens |
+| `model` | served model; see below | per-run and some per-PR series |
+| `method` | method-skill hash, first 12 hex digits; see below | some per-PR series |
+| `billed` | `true`, `false` | cost |
+| `usage` | `complete`, `incomplete` | steps, per-PR cost |
+| `kind` | `input`, `output`, `cache_read`, `cache_write` | tokens |
+| `tag` | `important`, `nit`, `pre-existing` | findings, outcomes |
+| `status` | the finding's final status ([A-3](02-architecture.md#a-3--finding)), with `refuted` split into `refuted-grounding` and `refuted-verifier` by code | findings |
+| `outcome` | `fixed`, `wrong`, `intentional`, `not-worth-it`, `unlabelled`, `none` (thread still open at close) | outcomes |
+| `actor_role` | `maintainer`, `contributor`, `bot`, `none` | outcomes |
+| `state` | `merged`, `closed` | per-PR series |
+| `changed`, `dropped_nearby` | `true`, `false` | human threads, missed findings |
+| `version` | the bot's version | build info |
+
+`repo` and `reviewer` are labels, not resource attributes: one harvest
+exports many repositories, and Prometheus keeps resource attributes in
+`target_info` without promoting them. The resource identifies the
+exporter only: `service.name` `review-bot-harvest`, `service.namespace`
+the organization, `service.instance.id` the reports repository (or
+`workstation`), so Prometheus sets `job` and `instance` from them.
+
+**Never labels:** a PR number, run id, any login, file path, fingerprint,
+commit SHA, `REVIEW.md` heading, or any text (titles, reasons, skip
+reasons, `statusReason`). They are unbounded, some are personal (O-4), and
+some come from the PR. `le`, `quantile`, `job` and `instance` are not
+used by the bot. Label values come only from the enumerations above, the
+repository and reviewer names the store already validated, served model
+ids and hashes, never from free text.
+
+**`model` and `method`.**
+
+- On per-run series, `model` is the step's served model; a step with
+  several (a fallback inside one step) is `multiple`, none is `unknown`.
+- On per-PR series (outcomes included), `model` is the PR's served
+  models, reviewer and verifier together, sorted and joined with `+`: the
+  configuration that reviewed it. `method` is the PR's method-skill hash
+  when its runs share one, else `mixed`. The report
+  ([R-3](07-roadmap.md#r-3--measurement) step 4) groups by the same keys.
+- Each is capped at 10 values per repository and reviewer: the 9 seen most
+  recently in the store, the rest folded into `other`. A model or method
+  that ages out moves its totals into `other`, so the sum over values is
+  unchanged.
+
+**Cardinality budget.** Fixed enumerations are exported with 0 for every
+combination known in advance; `model` and `method` add only combinations
+that occur. Per repository and reviewer, with *m* models and *h* method
+hashes in use (each ≤ 10):
+
+| Series | Fixed combinations | With model/method |
+|---|---|---|
+| `runs_total` | 4 | — |
+| `steps_total`, `cost_usd_total`, `tokens_total` | 6, 6, 12 | × *m* |
+| `findings_total` | 3 × 9 = 27 | — |
+| `finding_outcomes_total` | 3 × 6 × 4 = 72 | × *m* × *h* |
+| `prs_closed_total`, `missed_findings_total` | 2, 2 | × *m* × *h* |
+| Histograms (buckets + `_sum` + `_count`) | at most 16 per label set | — |
+| Everything else | < 30 | — |
+
+With 2 models and 2 hashes in use that is about 750 series per
+repository and reviewer, half of them histogram buckets; a family of 20
+repositories stays near 15,000, and native histograms shrink the bucket
+part. Histograms carry no `model` or `method`:
+the bucket count multiplies everything, and the breakdown by model and
+method is the report's job (O-1 "Aggregates").
+
+### Series
+
+Per run, counted when a run record is stored (O-1 "Per run"):
+
+| Series | Type | Labels | From |
+|---|---|---|---|
+| `review_bot_runs_total` | counter | `result` | records |
+| `review_bot_steps_total` | counter | `role`, `model`, `usage` | step `usageComplete` |
+| `review_bot_cost_usd_total` | counter | `role`, `model`, `billed` | step `usage.costUsd`; incomplete steps add 0, so read it with `steps_total{usage="incomplete"}` |
+| `review_bot_tokens_total` | counter | `role`, `model`, `kind` | step usage |
+| `review_bot_run_duration_seconds` | histogram | `result` | `metrics.wallMs` |
+| `review_bot_ci_wait_seconds` | histogram | — | `waiting.headSeenAt` → `ciCompletedAt` |
+| `review_bot_queue_wait_seconds` | histogram | — | `ciCompletedAt` (else `headSeenAt`) → `reviewStartedAt` |
+| `review_bot_findings_total` | counter | `tag`, `status` | every finding of the record: proposed is the sum over `status`, rejected inside the bot by reason is `status` ≠ `published`, published is `status="published"` |
+| `review_bot_questions_total` | counter | — | `questions` |
+| `review_bot_needs_human_total` | counter | — | `needsHuman` |
+
+Per PR, counted when the PR closes (merged or closed), from its metrics
+record and outcomes (O-1 "Per PR"); open PRs only in the gauge:
+
+| Series | Type | Labels | From |
+|---|---|---|---|
+| `review_bot_prs_closed_total` | counter | `state`, `model`, `method` | `state` |
+| `review_bot_prs_open` | gauge | — | records with `state: open` |
+| `review_bot_pr_rounds` | histogram | `state` | `rounds` |
+| `review_bot_pr_cost_usd` | histogram | `usage` | `cost.usd`; `usage` from `cost.complete` |
+| `review_bot_finding_outcomes_total` | counter | `tag`, `outcome`, `actor_role`, `model`, `method` | outcomes |
+| `review_bot_human_threads_total` | counter | `changed` | `humanThreads` |
+| `review_bot_missed_findings_total` | counter | `dropped_nearby`, `model`, `method` | `missed` |
+| `review_bot_pr_time_to_first_bot_review_seconds` | histogram | `state` | timings |
+| `review_bot_pr_bot_phase_seconds` | histogram | `state` | timings |
+| `review_bot_pr_time_to_human_request_seconds` | histogram | `state` | timings |
+| `review_bot_pr_author_turnaround_seconds` | histogram | — | timings; one observation per round |
+| `review_bot_pr_human_review_seconds` | histogram | — | timings; merged PRs only |
+| `review_bot_pr_time_to_first_human_review_seconds` | histogram | `state` | timings |
+| `review_bot_pr_total_seconds` | histogram | `state` | timings |
+| `review_bot_pr_back_to_author_total` | counter | — | `backToAuthor` |
+
+A timing the PR does not have (no human-approval request, say) is not
+observed; the histogram's `_count` then says how many PRs had it.
+
+Harvest health, from the run that exports (Prometheus' batch-job advice:
+last success, last completion and duration as gauges):
+
+| Series | Type | Labels |
+|---|---|---|
+| `review_bot_harvest_last_success_timestamp_seconds` | gauge | `repo`, `reviewer` |
+| `review_bot_harvest_last_run_timestamp_seconds` | gauge | `repo`, `reviewer` |
+| `review_bot_harvest_duration_seconds` | gauge | `repo`, `reviewer` |
+| `review_bot_harvest_refused_artifacts` | gauge, last run | `repo`, `reviewer` |
+| `review_bot_harvest_errors` | gauge, last run | `repo`, `reviewer` |
+| `review_bot_build_info` | gauge, 1 | `version` |
+
+The alert that matters is `time() - review_bot_harvest_last_success_timestamp_seconds`
+past a few days: a gap longer than artifact retention loses per-run
+detail (O-2).
+
+### Histograms
+
+Native histograms (OTel exponential histograms) where the receiver
+accepts them: no bucket choice, and they aggregate. Otherwise classic
+histograms with these upper bounds:
+
+| Histograms | Bounds |
+|---|---|
+| PR timings, CI and queue wait | 60, 300, 900, 1800, 3600, 7200, 14400, 28800, 86400, 172800, 345600, 604800, 1209600 s (1 minute to 2 weeks) |
+| Run duration | 30, 60, 120, 300, 600, 900, 1200, 1800, 2700, 3600 s |
+| Per-PR cost | 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20 USD |
+| Rounds | 1, 2, 3, 4, 5, 7, 10 |
+
+No summaries: they cannot be aggregated across repositories.
+
+### Delivery constraints
+
+From the Prometheus OTLP receiver (`--web.enable-otlp-receiver`,
+`/api/v1/otlp/v1/metrics`, default `UnderscoreEscapingWithSuffixes`):
+
+- Cumulative temporality only; delta is behind a feature flag.
+- A pushed sample takes the point's `time_unix_nano` as its timestamp,
+  and out-of-order ingestion accepts only a window of minutes. That is
+  why the sample time is the export time: event times days old do not
+  fit.
+- The start time of every cumulative point is the earliest stored
+  record's time, the same on each export, so a recomputation is not read
+  as a reset.
+
+Prometheus' own advice for batch jobs is the Pushgateway; a file in the
+store needs no credential at all. [Q-26](07-roadmap.md#open) picks the
+first.

@@ -388,6 +388,163 @@ time, idle and turn limits and the run has a spend cap.
   one run record per check it completed. Its `run.result.skipKind` says
   which, and it has no model steps.
 
+## Harvest: run records and outcomes (R-3)
+
+The review job keeps its records only as workflow artifacts, which expire
+(90 days by default). The harvest workflow copies them into a **reports
+repository**, one per organization, and stores what happened to each
+published finding (A-7, L-2). It runs no model, posts nothing on PRs and
+checks out nothing from them.
+
+There are three ways to run it; each harvests into the same layout, so
+they can be mixed, but use only one for a given repository (two writing
+the same files can conflict on push):
+
+- **In each reviewed repository** (below): `workflows/review-bot-harvest.yml`
+  with the repository's own `GITHUB_TOKEN`. Also runs when a PR closes.
+- **From the reports repository** ([below](#harvest-from-the-reports-repository)):
+  one scheduled workflow harvests a list of repositories with a read-only
+  App token. Nothing to install in the reviewed repositories.
+- **From a workstation** ([below](#harvest-from-a-workstation)): the
+  `review-bot harvest` command with your own token, into any directory, for
+  as many repositories as you can read, in any organizations.
+
+1. Create the reports repository in the same owner as the reviewed
+   repository, for example `review-reports`, with a default branch.
+2. Install a GitHub App on that repository only, with **Contents: write**.
+   It can be the review App if that is acceptable to you; a separate App
+   keeps write access to the reports away from the review job.
+3. Copy `workflows/review-bot-harvest.yml` to
+   `.github/workflows/review-bot-harvest.yml` (the sync tool does this) and
+   set the action's commit SHA as in the review workflow.
+4. Set:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `REVIEW_BOT_REPORTS_REPO` | variable | The reports repository's name (without owner). Unset: the job does not run |
+| `REVIEW_BOT_REPORTS_APP_ID` | variable | The App from step 2 |
+| `REVIEW_BOT_REPORTS_APP_PRIVATE_KEY` | secret | Its private key |
+| `REVIEW_BOT_HARVEST` | variable | `off` stops the job without a PR (L-8) |
+| `REVIEW_BOT_HUMAN_LABEL` | variable | The label that hands a PR to people, for the timings; default `review/human`. Without it, the first review request to a person counts |
+
+It runs daily, when a PR closes, and by hand (with an optional `since` time
+to backfill, up to the artifacts' retention). Each run:
+
+- lists this repository's artifacts named
+  `review-bot-record-<name>-…` since the last harvest, and takes only those
+  uploaded by `.github/workflows/review-bot.yml` on `pull_request_target`,
+  `workflow_run`, `status`, `schedule` or `workflow_dispatch`. Anything else
+  with that name, for example from a fork PR's own `pull_request` workflow,
+  is refused and listed in the log (H-77);
+- reads the review threads of every PR it found records for, and of PRs
+  that were open last time, and derives each finding's outcome: a reply
+  starting `[wrong]`, `[intentional]` or `[not-worth-it]` by a person; the
+  bot's own "Verified fixed"; a thread resolved after its lines changed
+  (`fixed`) or without a change (`unlabelled`). Open threads have none yet;
+- reads each of those PRs' timeline (ready for review, labels, review
+  requests, reviews, pushes, merge) and computes its metrics record
+  (O-1): runs, rounds, cost (marked incomplete when a step, such as an ACP
+  agent's, reported no usage), comments by tag, outcomes, human threads,
+  missed findings and timings;
+- writes, under `review-bot/<owner>/<repo>/<name>/` in the reports
+  repository: `runs/pr-<N>/<run id>-<hash>.json` (with `.scripts.json` when
+  codemode ran), `outcomes/pr-<N>.json`, `metrics/pr-<N>.json` and
+  `harvest.json`, the cursor;
+- commits and pushes only when something changed.
+
+The job's `GITHUB_TOKEN` has `actions: read` and `pull-requests: read` on
+the reviewed repository; the reports App token is used by the checkout and
+the push steps only and never reaches the container. Run records can quote
+PR code (in saved scripts) and hold review text, so give the reports
+repository the visibility of the most private repository it collects from.
+
+### Harvest from the reports repository
+
+`workflows/review-bot-reports-harvest.yml` goes into the reports repository
+itself, as `.github/workflows/review-bot-harvest.yml`. It runs daily and by
+hand (with optional `repos` and `since` inputs) and harvests every listed
+repository of the reports repository's owner into `review-bot/`.
+
+1. Install a GitHub App on the repositories to harvest with **Actions:
+   read** and **Pull requests: read**. The workflow asks for a token with
+   only those two permissions on only the listed repositories, so an App
+   that has more (the review App, for example) also works.
+2. In the reports repository, allow the workflow's `GITHUB_TOKEN` to write
+   (Settings → Actions → General → Workflow permissions, or leave the
+   default and rely on the job's `contents: write`). It commits the store.
+3. Set, in the reports repository:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `REVIEW_BOT_HARVEST_REPOS` | variable | Repository names of the same owner, separated by commas, spaces or newlines. Unset: the job does not run |
+| `REVIEW_BOT_HARVEST_APP_ID` | variable | The App from step 1 |
+| `REVIEW_BOT_HARVEST_APP_PRIVATE_KEY` | secret | Its private key |
+| `REVIEW_BOT_REVIEW_WORKFLOW` | variable | The review workflow file in those repositories, if not `.github/workflows/review-bot.yml` |
+| `REVIEW_BOT_HARVEST` | variable | `off` stops the job (L-8) |
+| `REVIEW_BOT_HUMAN_LABEL` | variable | As in the per-repository harvest |
+| `REVIEW_BOT_NAME`, `REVIEW_BOT_IMAGE` | variable | As in the review workflow |
+
+The App token reaches only the harvest container; the checkout and the push
+use the reports repository's own `GITHUB_TOKEN`, which never reaches the
+container. A repository the App cannot read fails on its own (the job ends
+with an error after the others are stored). Outcomes still being discussed
+when a PR closes are picked up by the next daily run: the harvest re-reads
+the PRs that were open last time.
+
+### Harvest from a workstation
+
+The same command runs outside Actions, for example to collect the
+repositories of several organizations that share a stack (controller-runtime
+operators, say) into one store, so that a `[wrong]` in one can inform the
+others' guidelines (L-1, level 5):
+
+```bash
+GH_TOKEN=$(gh auth token) node src/cli/main.ts harvest --store ~/review-store \
+  --repo k8ssandra/cass-operator --repo k8ssandra/k8ssandra-operator --repo other-org/some-operator
+```
+
+- The token needs read access to each repository's Actions artifacts and
+  pull requests. A user's token is accepted here, and only here: the harvest
+  client refuses every request that is not a read (REST other than GET, a
+  GraphQL mutation), so a broad `gh` token cannot be used to write (C-5,
+  H-79). A fine-grained token with Actions: read and Pull requests: read on
+  those repositories is the narrower choice.
+- `--repo` repeats; `--name` and `--workflow` apply to all of them. A
+  repository that cannot be read is reported and skipped; the exit code is 1
+  and the others are stored. The JSON report on stdout has one entry per
+  repository.
+- `--store` can be a checkout of the reports repository or any directory.
+  Records are kept per `<owner>/<repo>/<name>/`, so repositories never
+  overwrite each other. A store that spans organizations is outside the
+  per-organization rule of A-7: it is yours to keep private.
+- Artifacts expire (90 days by default), so harvest at least that often.
+
+### The Loop A report
+
+`review-bot report` turns a store into the weekly report (E-3, O-1
+"Aggregates"): per repository and ISO week, PRs merged and closed, rounds
+to pass, cost per PR and per published Important finding, outcome shares,
+the share of PRs with nothing to fix, missed findings per PR, and the PR
+timings, broken down by served models and method-skill hash. It reads only
+the store's metrics and outcome records: no token, no network.
+
+```bash
+node src/cli/main.ts report --store ~/review-store --since 2026-11-01 > report.md
+node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operator --format json
+```
+
+- Default: every repository in the store with this reviewer's (`--name`)
+  data. `--since` starts at the Monday of the ISO week it falls in.
+- A PR belongs to the week it was merged or closed in; open PRs are only
+  counted in an "open now" line. The definitions are in
+  [10-metrics.md](plan/10-metrics.md#aggregates) ("As built").
+- The same store gives the same output, byte for byte, so the report can
+  be committed next to the store and diffed.
+- Everything taken from the store (model ids, hashes, paths of missed
+  findings, which come from PR threads) is shown as inert code, so the
+  Markdown is safe to post in an issue (H-51). The learn job will post it
+  to its report issue (L-4); until then, post it by hand.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

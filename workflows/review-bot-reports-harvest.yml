@@ -1,0 +1,132 @@
+# review-bot harvest from the reports repository (A-7, O-2, L-1, L-8).
+#
+# Goes into the reports repository itself as
+# .github/workflows/review-bot-harvest.yml. Daily and by hand: harvests the
+# run-record artifacts and finding outcomes (L-2) of each listed repository
+# into this repository's review-bot/ directory, so the reviewed repositories
+# need no harvest workflow of their own. Use this or the per-repository
+# workflows/review-bot-harvest.yml for a repository, not both: two harvests
+# writing the same files can conflict on push. No model, nothing posted, no
+# PR code.
+#
+#   harvest   an App token with actions: read and pull-requests: read on the
+#             listed repositories only reads artifacts and review threads;
+#             the container writes only the store directory. This
+#             repository's GITHUB_TOKEN (contents: write) is used by the
+#             checkout and the final push, never by the container.
+#
+# Configuration (docs/installing.md, "Harvest"), in the reports repository:
+#   REVIEW_BOT_HARVEST_REPOS             repositories of this owner to harvest,
+#                                        by name, separated by commas, spaces or
+#                                        newlines (A-7: one per organization)
+#   REVIEW_BOT_HARVEST_APP_ID            App installed on them with actions: read
+#   secrets.REVIEW_BOT_HARVEST_APP_PRIVATE_KEY      and pull-requests: read
+#   REVIEW_BOT_HARVEST                   "off" stops the job (L-8 kill switch)
+#   REVIEW_BOT_REVIEW_WORKFLOW           the review workflow file in those
+#                                        repositories (default
+#                                        .github/workflows/review-bot.yml)
+#   REVIEW_BOT_HUMAN_LABEL               the label that hands a PR to people, for
+#                                        the metrics timings (default review/human)
+#   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE    as in review-bot.yml
+name: review-bot-harvest
+
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Repositories of this owner to harvest instead of REVIEW_BOT_HARVEST_REPOS (names, comma-separated)
+        type: string
+        required: false
+      since:
+        description: Harvest artifacts created from this ISO time (UTC), e.g. 2026-11-01T00:00:00Z
+        type: string
+        required: false
+
+permissions: {}
+
+# One harvest at a time per reviewer; none is cancelled (each is idempotent).
+concurrency:
+  group: review-bot-harvest-${{ vars.REVIEW_BOT_NAME || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  harvest:
+    if: vars.REVIEW_BOT_HARVEST != 'off' && (inputs.repos != '' || vars.REVIEW_BOT_HARVEST_REPOS != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write # this repository: the store is committed here
+    steps:
+      - name: Repositories to harvest
+        id: list
+        shell: bash
+        env:
+          NAMES: ${{ inputs.repos || vars.REVIEW_BOT_HARVEST_REPOS }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          read -r -a names <<<"$(tr ',\n' '  ' <<<"$NAMES")"
+          [[ ${#names[@]} -gt 0 ]] || { echo "::error title=review-bot::no repositories to harvest"; exit 1; }
+          repos=()
+          for n in "${names[@]}"; do
+            [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=review-bot::not a repository name of this owner: $n"; exit 1; }
+            repos+=("$OWNER/$n")
+          done
+          echo "names=$(IFS=,; echo "${names[*]}")" >>"$GITHUB_OUTPUT"
+          echo "repos=${repos[*]}" >>"$GITHUB_OUTPUT"
+      - name: Read token for the harvested repositories (no write permission)
+        id: read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.REVIEW_BOT_HARVEST_APP_ID }}
+          private-key: ${{ secrets.REVIEW_BOT_HARVEST_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.list.outputs.names }}
+          permission-actions: read
+          permission-pull-requests: read
+      - name: Check out this repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: reports
+          # The push step sets the credential itself; none is left in .git.
+          persist-credentials: false
+      - name: Harvest (A-7, L-2)
+        id: harvest
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: harvest
+          token: ${{ steps.read.outputs.token }}
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          repos: ${{ steps.list.outputs.repos }}
+          store-dir: reports/review-bot
+          workflow: ${{ vars.REVIEW_BOT_REVIEW_WORKFLOW || '.github/workflows/review-bot.yml' }}
+          since: ${{ inputs.since }}
+          human-label: ${{ vars.REVIEW_BOT_HUMAN_LABEL }}
+          image: ${{ vars.REVIEW_BOT_IMAGE }}
+      - name: Commit and push the store
+        # Also after a partial harvest (exit 1): what was read is kept, and
+        # what failed is retried next time.
+        if: always() && steps.checkout.outcome == 'success'
+        shell: bash
+        working-directory: reports
+        env:
+          REPORTS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git add -A review-bot
+          if git diff --cached --quiet; then echo "store unchanged"; exit 0; fi
+          git -c user.name=review-bot -c user.email=review-bot@users.noreply.github.com \
+            commit -q -m "review-bot harvest: run $GITHUB_RUN_ID"
+          auth="$(printf 'x-access-token:%s' "$REPORTS_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Other harvests (per-repository workflows of other repositories)
+          # may push here too; each writes only its own directory.
+          for attempt in 1 2 3; do
+            if git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD; then exit 0; fi
+            git -c http.extraheader="AUTHORIZATION: basic $auth" pull -q --rebase origin HEAD
+          done
+          echo "::error title=review-bot::could not push the store after 3 attempts"
+          exit 1

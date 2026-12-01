@@ -202,8 +202,15 @@ A personal access token of a user account is **not** supported: its
 comments are not Bot-authored, which breaks the state workflow's thread
 counting, and it cannot create check runs.
 
+Exception, the harvest (A-7): it only reads, so it accepts a user's token,
+for example to harvest several repositories from a workstation. Its client
+is read-only: it refuses any REST method but GET and any GraphQL mutation or
+subscription before sending (H-79). Every command that posts still refuses a
+user token.
+
 Permissions: review job `pull-requests: write`, `checks: write`; harvest
-`pull-requests: read`, `actions: read`, plus write access to the store;
+`pull-requests: read`, `actions: read` on each harvested repository, plus
+write access to the store (kept out of the harvest container);
 learn `contents: write` restricted to `agent/*` branches, `pull-requests:
 write`, `issues: write`. Provider keys are organization or repository
 secrets passed by environment to the runner only.
