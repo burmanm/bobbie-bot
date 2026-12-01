@@ -188,8 +188,34 @@ In order, each step one change that passes typecheck and tests:
 | 3 | Where an unverified Important finding goes, as an option ([Q-8](#decided-2026-11-15)) | `post` (as now) or `summary`; set in `settings.json`, by flag and by an eval variant; with `summary` the finding is listed in the summary, opens no thread, and the record says so |
 | 4 | The verifier's effect in the eval ([E-3](05-evaluation.md#e-3--metrics)) | Per variant: findings refuted inside the bot, how many of them would have hit an expected issue, and published findings labelled `wrong` |
 
+Steps 1 to 4 implemented 2026-12-01 (branch `claude/r4-precision-10223f`),
+tested with fakes and the scripted model only. Step 1: a re-review is
+incremental only when every change since the last reviewed head is a
+change of the PR's own diff, else full with the reason in the summary and
+the record ([S-1](03-review-pipeline.md#s-1--intake), Q-41). Step 2: a
+finding raised again on the lines of the bot's own earlier thread, same
+tag, is a duplicate before verification
+([S-6](03-review-pipeline.md#s-6--reconcile), Q-42). Step 3:
+`unverified: post | summary` in `settings.json`, by flag and per eval
+variant ([S-5](03-review-pipeline.md#s-5--verify), Q-43); Q-8 stays open
+until an eval compares them. Step 4: the eval reports what the verifier
+refuted, what it lost, and the labelled-`wrong` share
+([E-3](05-evaluation.md#e-3--metrics)). Left as built, recorded as Q-44:
+a "Still open" reply and a model re-check on every round while a thread
+stays open. Not built: replaying later rounds in the eval (Q-31), so
+incremental re-review and rounds-to-pass are measured online only.
+
 Exit: `wrong` share lower than the R-3 baseline with no known-bad case
 lost; rounds-to-pass not higher.
+
+Status 2026-12-01: the exit is not met and cannot be checked yet. It
+compares against R-3's baseline, which does not exist: there is no real
+corpus and no replay with a real model (R-3's status). `wrong` share and
+rounds-to-pass are production numbers from the harvest and the report,
+so they also need the bot running on real PRs after this change. Once a
+corpus exists, an eval with the verifier off and on, and with
+`unverified` `post` and `summary`, gives the offline half and settles
+Q-8.
 
 ## R-5 — Learning
 
@@ -463,3 +489,4 @@ until the owner decides otherwise.
 | Q-41 | How does a re-review notice that the base was merged in? | **As built:** from the diffs alone: any change since the last review that is not a change of the PR's own diff makes the round full. A revert to base content also does; a base change that only removes lines from a file the PR changes is missed. A merge-base comparison through the API would be exact but needs a call per platform ([S-1](03-review-pipeline.md#s-1--intake)) |
 | Q-42 | When is a new finding the bot's own earlier finding raised again ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** its anchor overlaps the current lines of one of the bot's earlier threads, whatever the thread's state, and the tag is the same (or the thread's tag cannot be read). Checked before verification, also against a thread the re-check then finds fixed. Category is not compared, since the marker does not carry it |
 | Q-43 | Who may choose where unverified findings go, and is "drop" a choice ([S-5](03-review-pipeline.md#s-5--verify))? | **As built:** the operator (`settings.json`, flag) and eval variants, not the base branch's YAML; choices `post` (default) and `summary`, no `drop`, since P-7 drops only on proof. A summary-only finding counts as `published` in the record, the metrics and the eval |
+| Q-44 | Should the bot reply "Still open" on every round while its finding stays open, and re-check it with a model each time ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** yes: each round with new commits re-checks every open thread without an outcome reply (one verifier step each, unless the same fingerprint is found again) and replies to each one still open, so a long PR gathers a reply per round. The summary lists them too |
