@@ -12,7 +12,7 @@
  * so a harvest can be repeated and a reports repository gets no empty commits.
  */
 import { Type, type Static } from "typebox";
-import type { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
+import type { CheckProposal, LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
 
 export const HARVEST_STATE_SCHEMA_VERSION = 1;
 
@@ -63,6 +63,10 @@ export interface Store {
   getProposal(repo: string, id: string): Promise<LearnProposal | undefined>;
   /** By id. */
   listProposals(repo: string): Promise<LearnProposal[]>;
+  /** Check proposals (R-6, L-5), one per id; written by the learn job. */
+  putCheckProposal(proposal: CheckProposal): Promise<PutResult>;
+  /** By id. */
+  listCheckProposals(repo: string): Promise<CheckProposal[]>;
 }
 
 export class StoreError extends Error {

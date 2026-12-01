@@ -16,6 +16,8 @@ export * from "./learn-pr.ts";
 export * from "./script-census.ts";
 export * from "./check-fixtures.ts";
 export * from "./learn-checks.ts";
+export * from "./check-gen.ts";
+export * from "./check-proposal.ts";
 export * from "./eval-corpus.ts";
 export * from "./eval.ts";
 export * from "./saved-scripts.ts";

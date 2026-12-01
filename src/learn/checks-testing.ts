@@ -15,6 +15,7 @@ import type { DirectoryStore } from "../store/index.ts";
 
 export const DETECTOR_SOURCE = `return await tools.grep({ pattern: "\\\\.items\\\\[[a-z]+\\\\] =", path: "pkg", glob: "*.go" });`;
 export const FLAGGED_LINE = 5;
+export const REVIEW_MD = "# Review guidance\n\n## Focus on\n\n1. Writes to a map that may be nil.\n2. Context deadlines on every call.\n\n## Don't flag\n\n- Style.\n";
 
 function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, encoding: "utf8" }).trim();
@@ -51,7 +52,7 @@ export function makeCheckRepo(dir: string, o: { fixedStillMatches?: boolean } = 
   const repo = join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
-  commit(repo, { "README.md": "# widget\n" }, "init");
+  commit(repo, { "README.md": "# widget\n", "REVIEW.md": REVIEW_MD }, "init");
   const heads: CheckRepo["heads"] = [];
   for (const [n, pkg] of [[1, "a"], [2, "b"], [3, "c"]] as const) {
     const path = `pkg/${pkg}/${pkg}.go`;

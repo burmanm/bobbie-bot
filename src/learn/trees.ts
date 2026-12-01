@@ -6,7 +6,9 @@
  * `readInside` (no path outside the tree, symlinks resolved, size capped),
  * never executed here.
  */
+import { execFile } from "node:child_process";
 import { mkdirSync, existsSync } from "node:fs";
+import { promisify } from "node:util";
 import { join, resolve } from "node:path";
 import { type CheckFixture, MAX_FLAGGED_LINES } from "../core/index.ts";
 import { readInside } from "../pipeline/knowledge.ts";
@@ -66,4 +68,14 @@ export async function readFixtures(fixtures: readonly CheckFixture[], trees: Tre
     out.push(fx);
   }
   return out;
+}
+
+/** The commit a ref names in a local clone (`HEAD`: its default branch). The clone is named with --git-dir (C-3a). */
+export async function resolveCommit(repoDir: string, ref = "HEAD"): Promise<string> {
+  if (!/^[A-Za-z0-9._/-]+$/.test(ref) || ref.startsWith("-") || ref.includes("..")) throw new Error(`not a plain ref: ${JSON.stringify(ref)}`);
+  const gitDir = existsSync(join(repoDir, ".git")) ? join(repoDir, ".git") : repoDir;
+  const { stdout } = await promisify(execFile)("git", ["--git-dir", gitDir, "rev-parse", "--verify", `${ref}^{commit}`], { encoding: "utf8" });
+  const sha = stdout.trim();
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`${ref} is not a commit in ${repoDir}`);
+  return sha;
 }

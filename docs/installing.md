@@ -701,6 +701,17 @@ flagged line and none of them in the fixed versions. The scripts are
 model-written and read PR content, so run this where you run `eval`, with
 no token and no model key in the environment.
 
+`--build` makes a **check proposal** from each detector that held (L-5): a
+shell script for the repository's CI under `.review/checks/<id>/`
+(`check.sh [root]` exits 1 on a hit and prints how many files it checked),
+the flagged and fixed files as `must-flag/` and `must-not-flag/` fixtures,
+and `test.sh`, which must see the check fail on the first and pass on the
+second. The bot runs the check in-process on the fixtures and over
+`--default-ref` (default the clone's `HEAD`) and lists the hits there as
+probable false positives. The proposal, with the cited `REVIEW.md` line to
+delete, is stored as `learn/checks/<id>.json`; commit it to the reports
+repository so the learn workflow can open its PR.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

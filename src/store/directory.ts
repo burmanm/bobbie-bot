@@ -8,6 +8,7 @@
  *   <root>/<owner>/<repo>/<name>/metrics/pr-<N>.json
  *   <root>/<owner>/<repo>/<name>/harvest.json
  *   <root>/<owner>/<repo>/<name>/learn/proposals/<id>.json   (R-5, L-4)
+ *   <root>/<owner>/<repo>/<name>/learn/checks/<id>.json      (R-6, L-5)
  *
  * `<name>` is the reviewer's, as in its check run `ai-review/<name>`.
  *
@@ -24,7 +25,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
+import { CheckProposal, LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
 import { HarvestState, type PutResult, type Store, StoreError } from "./types.ts";
 
 /** A reviewer name, as action/run.sh accepts it. */
@@ -292,6 +293,30 @@ export class DirectoryStore implements Store {
       if (id === undefined) continue;
       const p = await this.getProposal(repo, id);
       if (p !== undefined) out.push(p);
+    }
+    return out;
+  }
+
+  async putCheckProposal(proposal: CheckProposal): Promise<PutResult> {
+    if (!Value.Check(CheckProposal, proposal)) throw new StoreError(`not a valid check proposal: ${errorsOf(CheckProposal, proposal)}`);
+    if (!PROPOSAL_ID_RE.test(proposal.id)) throw new StoreError(`invalid check id: ${JSON.stringify(proposal.id)}`);
+    const path = join(this.repoDir(proposal.repo), "learn", "checks", `${proposal.id}.json`);
+    const existing = await readFile(path, "utf8").catch(() => undefined);
+    // Unchanged content writes nothing, whatever the data time says.
+    if (existing !== undefined && storedJson({ ...(JSON.parse(existing) as object), generatedAt: "" }) === storedJson({ ...proposal, generatedAt: "" })) return { path, changed: false };
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeAtomic(path, storedJson(proposal));
+    return { path, changed: true };
+  }
+
+  async listCheckProposals(repo: string): Promise<CheckProposal[]> {
+    const out: CheckProposal[] = [];
+    const dir = join(this.repoDir(repo), "learn", "checks");
+    for (const f of await listDir(dir)) {
+      if (!PROPOSAL_FILE_RE.test(f)) continue;
+      const value = await readJson(join(dir, f));
+      if (!Value.Check(CheckProposal, value)) throw new StoreError(`${join(dir, f)}: not a valid check proposal: ${errorsOf(CheckProposal, value)}`);
+      out.push(value);
     }
     return out;
   }

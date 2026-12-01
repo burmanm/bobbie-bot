@@ -69,6 +69,21 @@ export const CheckCandidate = Type.Object(
     fixtures: Type.Optional(Type.Array(CheckFixture)),
     /** R-6 step 3: each distinct detector source replayed on the fixtures. */
     holds: Type.Optional(Type.Array(ScriptHold)),
+    /** R-6 step 4: the check proposals built from the detectors that held. */
+    checks: Type.Optional(
+      Type.Array(
+        Type.Object(
+          {
+            id: Type.String({ pattern: "^[0-9a-f]{12}$" }),
+            status: Type.Union([Type.Literal("ready"), Type.Literal("refused")]),
+            detail: Type.Optional(Type.String()),
+            defaultBranchHits: Type.Integer({ minimum: 0 }),
+            deletesLine: Type.Boolean(),
+          },
+          { additionalProperties: false },
+        ),
+      ),
+    ),
   },
   { additionalProperties: false },
 );
@@ -183,6 +198,13 @@ export function renderChecksRepoMarkdown(r: LearnChecksRepo, o: { serverUrl: str
     if (k.scripts.length > 0) out.push("");
     if (k.fixtures !== undefined) out.push(...fixturesMarkdown(k.fixtures, r.repo, o.serverUrl));
     if (k.holds !== undefined) out.push(...holdsMarkdown(k.holds));
+    for (const ch of k.checks ?? []) {
+      out.push(
+        `Check ${untrustedCell(ch.id)}: **${ch.status}**${ch.detail === undefined ? "" : ` (${untrustedCell(ch.detail)})`}` +
+          (ch.status === "ready" ? `; ${ch.defaultBranchHits} hit(s) on the default branch (probable false positives); ${ch.deletesLine ? "deletes the cited REVIEW.md line" : "deletes no REVIEW.md line"}.` : "."),
+        "",
+      );
+    }
     out.push(...(o.candidateDetails?.(k) ?? []));
   }
   return out;

@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { planFixtures, type RunRecord } from "../core/index.ts";
 import { GitArchiveSnapshots } from "../platform/index.ts";
-import { readFixtures, TreeCache } from "../learn/trees.ts";
+import { readFixtures, resolveCommit, TreeCache } from "../learn/trees.ts";
+import { buildCheck } from "../learn/check-build.ts";
 // hold.ts loads pi only inside piReplayer (F-7).
 import { holdScripts, type Replayer, scriptIndex } from "../learn/hold.ts";
 import type { Io } from "./main.ts";
@@ -35,7 +36,12 @@ export const LEARN_CHECKS_USAGE = `  review-bot learn checks --store <dir> [--re
                   script on those trees without a model (pi's codemode,
                   only grep/find/ls, read-only) and say whether it holds:
                   reports every flagged line and none of the fixed ones.
-                  No token and no model key is used
+                  No token and no model key is used. --build: from each
+                  detector that held, a check proposal (L-5): a check script
+                  for the repository's CI with its fixtures and a test that
+                  makes it fail on purpose, run in-process on them and over
+                  --default-ref (default the clone's HEAD), and the cited
+                  REVIEW.md line to delete; stored as learn/checks/<id>.json
 `;
 
 const SINCE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/;
@@ -57,6 +63,8 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
         "repo-dir": { type: "string", multiple: true },
         work: { type: "string" },
         replay: { type: "boolean" },
+        build: { type: "boolean" },
+        "default-ref": { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -89,6 +97,8 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
     else repoDirs.set(repo, resolve(m?.[2] ?? v));
   }
   if (a.replay === true && repoDirs.size === 0) problems.push("--replay needs --repo-dir: the scripts run on the fixtures' trees");
+  if (a.build === true && a.replay !== true) problems.push("--build needs --replay: a check is built only from a detector that held");
+  if (a["default-ref"] !== undefined && (!/^[A-Za-z0-9._/-]+$/.test(a["default-ref"]) || a["default-ref"].startsWith("-"))) problems.push("--default-ref must be a plain ref");
   if (problems.length > 0) {
     io.stderr(`learn checks: ${problems.join("; ")}\n\n${LEARN_CHECKS_USAGE}`);
     return 2;
@@ -120,6 +130,7 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
     if (dir === undefined) continue;
     const trees = new TreeCache(new GitArchiveSnapshots(dir), join(work, ...r.repo.split("/"), "trees"));
     const clusters = learn.repos.find((x) => x.repo === r.repo)!.clusters;
+    const mainSha = a.build === true ? await resolveCommit(dir, a["default-ref"] ?? "HEAD") : undefined;
     for (const c of r.candidates) {
       const cluster = clusters.find((x) => x.id === c.id)!;
       c.fixtures = await readFixtures(planFixtures(cluster.listed, records.get(r.repo) ?? []), trees);
@@ -127,6 +138,16 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
       if (a.replay === true) {
         replay ??= await (deps.replayer ?? (await import("../learn/hold.ts")).piReplayer)();
         c.holds = await holdScripts({ candidate: c, fixtures: c.fixtures, scripts: indexes.get(r.repo)!, trees, replay });
+      }
+      // R-6 step 4: a check proposal from each detector that held, into the store.
+      if (mainSha !== undefined) {
+        c.checks = [];
+        for (const hold of (c.holds ?? []).filter((h) => h.holds)) {
+          const first = r.census.scripts.find((s) => s.runId === hold.scripts[0]!.runId && s.scriptId === hold.scripts[0]!.scriptId)!;
+          const p = await buildCheck({ repo: r.repo, name, toolVersion: BOT_VERSION, generatedAt: report.generatedAt, candidate: c, hold, greps: first.greps, fixtures: c.fixtures, trees, mainSha });
+          await store.putCheckProposal(p);
+          c.checks.push({ id: p.id, status: p.status, ...(p.detail === undefined ? {} : { detail: p.detail }), defaultBranchHits: p.results.defaultBranch.hitCount, deletesLine: p.reviewMd.delete !== undefined });
+        }
       }
     }
   }

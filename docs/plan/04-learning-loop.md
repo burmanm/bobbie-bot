@@ -265,6 +265,21 @@ of the flagged lines there ([Q-60](07-roadmap.md#open)). The replay runs
 model-written code that read PR content, so it runs only in `learn checks`,
 in a process with no token and no model key, never in the learn workflow.
 
+As built (R-6 step 4, `src/core/check-gen.ts`, `src/learn/check-build.ts`,
+`learn checks --build`): steps 1, 3 and 4 for a detector that held and
+makes one search. The mechanism is the cheapest one the bot can build
+without a model: a POSIX shell script (`find` and `grep -E`) under
+`.review/checks/<id>/`, with `must-flag/` and `must-not-flag/` fixtures and
+a `test.sh` that makes it fail on purpose; the script prints how many
+files it checked and never scans `.review/`. Only a pattern in the subset
+where ripgrep, `grep -E` and JavaScript agree is accepted
+([Q-61](07-roadmap.md#open)). The check is run in-process on the fixtures
+(a flagged file it misses refuses the proposal; a fixed file it still
+flags is left out of `must-not-flag/`) and over the default branch of the
+clone, whose hits are listed as probable false positives. The line it
+replaces is the cited `REVIEW.md` item ([Q-62](07-roadmap.md#open)).
+Linter configuration and AST rules are not built.
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an
