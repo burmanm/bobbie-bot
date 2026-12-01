@@ -581,6 +581,26 @@ describe("incremental re-run (S-1 scope, S-6, I-2 #9)", () => {
     assert.match(platform.output.review!.body, /^Automated review, round 2\. It covers all of `89abcde`: the commits since `fedcba9` change `docs\/base\.md`/);
   });
 
+  test("a finding raised again under another fingerprint on the lines of the bot's earlier thread is not posted or verified (S-6, I-2 #9)", async () => {
+    const bot = { login: "github-actions[bot]", type: "Bot" };
+    const own = { author: bot, recordedBy: "ai-review/main" };
+    const comments: PrComment[] = [
+      { id: "900", kind: "review", ...own, body: encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: "1".repeat(40), fingerprintVersion: 1 }) },
+      // "Get panics on a reset store" (line 25) in other words, answered [wrong].
+      { id: "1005", kind: "review-comment", ...own, path: STORE, line: 25, body: `**Important.** Reading after Reset can panic.\n\n${encodeMarker({ kind: "finding", bot: "ai-review/main", run: "r1", fingerprint: "d".repeat(64), fingerprintVersion: 1 })}\n` },
+      { id: "1006", kind: "review-comment", author: { login: "dev", type: "User" }, path: STORE, line: 25, inReplyTo: "1005", body: "[wrong] Reset re-creates the map" },
+    ];
+    const { result, platform } = await run({ script: basicScript(), reader: (f) => withComments(f, comments) });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    const get = record.findings.find((f) => /^Get panics/.test(f.title))!;
+    assert.equal(get.status, "duplicate");
+    assert.equal(get.statusReason, `already raised by this bot in comment 1005 at ${STORE}:25 (thread answered [wrong])`);
+    assert.ok(!record.run.steps.some((s) => s.name === `verify:${get.id}`), "no verifier step for a repeat");
+    assert.ok(!platform.output.review!.comments.some((c) => c.line === 25), "no second thread on those lines");
+    assert.equal(status(record, /^Put after Reset/), "published", "other findings are posted as before");
+  });
+
   test("no diff of the commits since the last review (a force push): full, with the reason", async () => {
     const comments: PrComment[] = [
       {

@@ -26,6 +26,7 @@ import {
   FINGERPRINT_VERSION,
   fingerprintFinding,
   foreignChanges,
+  dedupeAgainstOwnThreads,
   type HistorySource,
   groundFindings,
   indexDiff,
@@ -86,7 +87,7 @@ import { isKnowledgePath, type Knowledge, knowledgeFileList, type KnowledgeOverr
 import { snapshotLookup } from "./lookup.ts";
 import { loadMethod, type Method } from "./method.ts";
 import { buildReview, failureCommentBody, recheckReplyBody } from "./publish.ts";
-import { derivePriorState, openPriorFindings, type PriorFinding, type PriorState } from "./prior.ts";
+import { derivePriorState, openPriorFindings, ownThreads, type PriorFinding, type PriorState } from "./prior.ts";
 import { isValidRecheck, type Recheck, RECHECK_TOOLS, REVIEWER_TOOLS, VERIFIER_TOOLS } from "./tools.ts";
 import { dependencyLabelNote, dependencyOnlySkip, type SkipDecision, skipBeforeDiff } from "./skip.ts";
 
@@ -759,6 +760,10 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         ? { ...f, status: "duplicate" as const, statusReason: "already raised on this PR by this bot (same fingerprint)" }
         : f,
     );
+    // S-6, I-2 #9: nor is one raised again under another fingerprint on the
+    // lines of this bot's earlier thread. Before verification, so no
+    // verifier step is spent on a repeat.
+    findings = dedupeAgainstOwnThreads(findings, ownThreads(prior));
     let verifierGaps = 0;
     for (const [i, f] of findings.entries()) {
       if (!isLive(f) || f.tag !== "important") continue;

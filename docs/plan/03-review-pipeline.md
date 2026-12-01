@@ -205,6 +205,16 @@ worth it.
     new head and prepare a **thread reply**: "Verified fixed at `<sha>`"
     with what was checked, or "Still open at `<sha>`" with the remaining
     case.
+  - this bot's earlier finding raised again in other words. As built (R-4
+    step 2, `dedupeAgainstOwnThreads`): a live Important or Nit finding
+    whose anchor overlaps the current lines of one of this bot's earlier
+    threads, open, answered or resolved, with the same tag, is a
+    `duplicate` naming that comment. It runs with the fingerprint check
+    before verification, so a repeat costs no verifier step. Unlike the
+    line rule above it may drop an Important finding: the bot's own thread
+    on those lines says what it is about, and anyone else's does not
+    (H-54). An outdated thread has no current lines and stops nothing
+    ([Q-42](07-roadmap.md#open)).
 - Apply limits from `REVIEW.md` (for example at most 3 Nits). Dropped nits
   are recorded, not posted. Important findings are never capped.
 

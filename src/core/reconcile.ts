@@ -84,6 +84,43 @@ export function reconcile(
   return opts.nitCaps !== undefined ? applyAreaNitCaps(deduped, opts.nitCaps) : applyNitCap(deduped, opts.nitCap);
 }
 
+/**
+ * One of this bot's earlier findings on the PR, as its thread stands now
+ * (S-6, I-2 #9): its anchor lines at the current head, or none when GitHub
+ * marks the thread outdated.
+ */
+export interface OwnThread {
+  commentId: string;
+  path: string;
+  startLine: number;
+  endLine: number;
+  /** From the comment's first word; absent when it could not be read. */
+  tag?: "important" | "nit";
+  /** How the thread stands, for the reason: "open", "answered [wrong]", "resolved". */
+  state: string;
+}
+
+/**
+ * S-6 against this bot's own earlier findings: a live Important or Nit
+ * finding whose anchor overlaps the lines of an earlier thread of this bot
+ * with the same tag is the same finding raised again with another
+ * fingerprint (the wording, category or anchor moved), and is not posted.
+ * Exact repeats are already caught by fingerprint. Only this bot's threads
+ * count: unlike someone else's comment (H-54), the bot's own thread on
+ * those lines says what it is about. A thread whose lines changed is
+ * outdated, has no lines, and stops nothing: the code it was about is gone.
+ */
+export function dedupeAgainstOwnThreads(findings: readonly Finding[], threads: readonly OwnThread[]): Finding[] {
+  return findings.map((f) => {
+    if (!isLive(f) || f.tag === "pre-existing") return f;
+    const a = f.locations[0]!;
+    const hit = threads.find((t) => t.path === a.path && (t.tag === undefined || t.tag === f.tag) && t.startLine <= a.endLine && a.startLine <= t.endLine);
+    if (hit === undefined) return f;
+    const lines = hit.startLine === hit.endLine ? `${hit.startLine}` : `${hit.startLine}-${hit.endLine}`;
+    return { ...f, status: "duplicate", statusReason: `already raised by this bot in comment ${hit.commentId} at ${hit.path}:${lines} (thread ${hit.state})` };
+  });
+}
+
 /** Ids of findings that are not published and have no statusReason (A-3 invariant). */
 export function missingStatusReasons(findings: readonly Finding[]): string[] {
   return findings.filter((f) => f.status !== "published" && !f.statusReason).map((f) => f.id);
