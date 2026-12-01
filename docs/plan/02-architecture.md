@@ -121,6 +121,11 @@ branch ([D-7](README.md#key-decisions)).
   guidelines instead.
 - The run record stores the base SHA the knowledge was read from, so any
   run can be reproduced.
+- **Organization rules repository (planned, [R-9](07-roadmap.md#r-9--central-rules),
+  [D-20](README.md#key-decisions)).** Organization-wide and per-repository
+  rules kept in one repository per organization, changed only by merged
+  pull requests, read at a SHA the run record stores. They add to the files
+  above; the repository's own `REVIEW.md` wins on conflict.
 
 ## A-6 — Run record
 

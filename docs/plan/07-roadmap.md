@@ -120,7 +120,7 @@ In order, each step one change that passes typecheck and tests:
 | 3 | Per-PR metrics record ([O-1](10-metrics.md#o-1--what-is-measured)): runs, rounds, cost, findings and outcomes, human comments, missed findings, timings | Each per-PR row of O-1 has a test on a fixture timeline. Cost from steps with incomplete usage (ACP agents that report none) is shown apart, never as 0 |
 | 4 | Loop A report: outcome shares, rounds-to-pass, weekly aggregates from the store, as Markdown and JSON ([E-3](05-evaluation.md#e-3--metrics)) | The report is rebuilt from the store alone, and its text is inert (H-51) |
 | 5 | Eval: corpus manifest in `evals/`, `review-bot eval` replay with a capturing platform, mechanical diff, offline metrics ([E-2](05-evaluation.md#e-2--corpus), [E-4](05-evaluation.md#e-4--replay-harness)) | A fixture corpus replayed with the scripted model gives E-3's four numbers; two variants give "newly hit" and "no longer hit" |
-| 6 | ACP usage post-processor: a per-agent tool, named in the ACP agent definition, that runs after an ACP step and reads the agent's own logs or files (bob first) to fill the step's tokens, cost and served model when the agent did not report them over ACP. The result says where each figure came from (ACP, post-processor, or none) and whether the cost is billed or estimated; it never replaces figures the agent reported over ACP. Only numbers and model ids enter the run record, never log text, since the artifact can be public ([A-6](02-architecture.md#a-6--run-record)) | A fixture of bob's log gives the step's usage; a missing or unreadable log leaves `usageComplete: false`; nothing from the log but the parsed numbers reaches the record. Blocked on Q-20 |
+| 6 | ACP usage post-processor: a per-agent tool, named in the ACP agent definition, that runs after an ACP step and reads the agent's own logs or files (bob first) to fill the step's tokens, cost and served model when the agent did not report them over ACP. The result says where each figure came from (ACP, post-processor, or none) and whether the cost is billed or estimated; it never replaces figures the agent reported over ACP. Only numbers and model ids enter the run record, never log text, since the artifact can be public ([A-6](02-architecture.md#a-6--run-record)) | A fixture of bob's log gives the step's usage; a missing or unreadable log leaves `usageComplete: false`; nothing from the log but the parsed numbers reaches the record. Blocked on Q-21 |
 
 Steps 1 and 2 implemented 2026-12-01 (branch `r3-measurement`); the
 harvest has not run against GitHub yet. Harvesting several repositories,
@@ -189,6 +189,143 @@ Exit: at least one class of finding moved from model to CI.
 - ACP agents as a pi provider package, so they too are configured in
   `settings.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)).
 
+## R-8 — Review console
+
+Proposed 2026-12-01. A central, read-only view of what the store already
+holds: per organization and repository, runs, cost, findings and outcomes,
+rounds, human comments, missed findings and timings
+([O-1](10-metrics.md#o-1--what-is-measured)), and after R-10 every
+auto-merge verdict with the rule and guard behind it. It reads only the
+store ([A-7](02-architecture.md#a-7--store)): it holds no model key and
+writes nothing to GitHub.
+
+It needs only R-3 steps 3 and 4 (the per-PR record and the report's JSON),
+so it can be built next to R-4 to R-7 rather than after them.
+
+- First form: a static site built from the reports repository by that
+  repository's workflow, from the same JSON as the Loop A report. No server
+  and no database, so D-5 and D-13 still hold. A served application only
+  when the static form is shown to fall short, for example access control
+  finer than the reports repository's ([Q-25](#open)).
+- It shows no more than the reports repository does. A private reports
+  repository cannot be published as a public site
+  ([C-7](06-ci-and-security.md#c-7--privacy-and-data-handling)).
+- Finding text, PR titles and reply text come from the model or the PR and
+  are rendered inert: escaped, no links to other hosts (H-51,
+  [S-7](03-review-pipeline.md#s-7--publish)).
+
+Exit: every number in the R-3 report, and each PR's timeline, can be
+browsed for every harvested repository, rebuilt from the store alone.
+
+## R-9 — Central rules
+
+Proposed 2026-12-01. Rules kept outside the reviewed repository, for a
+whole organization or for one repository, that the bot reads together with
+the repository's own files. They add to
+[A-5](02-architecture.md#a-5--knowledge-sources) and do not replace
+`REVIEW.md`. [Q-22](#decided-2026-11-15) (decided 2026-12-01) amended
+[P-10](README.md#principles) and [D-6](README.md#key-decisions) for it and
+added [D-20](README.md#key-decisions).
+
+- **Where.** A rules repository per organization (a new one, the reports
+  repository, or the source-of-truth repository the shared guidelines come
+  from), laid out as `org/` and `repos/<name>/`. C-3 already allows the
+  agent directory to come from a pinned organization repository; this
+  extends the same idea to knowledge.
+- **Changed only by a merged PR.** The merge stays the trust line
+  ([D-19](README.md#key-decisions)) and every change has a reviewable
+  history ([P-6](README.md#principles)). The console (R-8) edits a rule by
+  opening a PR against the rules repository. It is an editor, not a
+  second store.
+- **Read at a recorded SHA.** The run record stores the rules repository's
+  SHA next to the base SHA, so every run can still be reproduced
+  ([P-5](README.md#principles)). Reading a private rules repository from the
+  review job needs the GitHub App, because the Actions token cannot read
+  another private repository
+  ([C-5](06-ci-and-security.md#c-5--credentials-and-identity)).
+- **Precedence.** Review guidance from every level goes to the reviewer,
+  most specific last: organization, then central per-repository, then the
+  repository's own `REVIEW.md`, which wins on conflict. Guards (R-10) work
+  the other way: a guard set at any level holds, and a repository cannot
+  lift an organization guard.
+- **Learning.** A level-5 lesson ([L-3](04-learning-loop.md#l-3--where-a-lesson-lands))
+  can become a PR to the rules repository instead of to the shared
+  guidelines.
+
+Exit: a rule that exists only in the rules repository changes a review;
+the run record names the rules SHA; a PR to the reviewed repository cannot
+change the rules its own review used.
+
+## R-10 — Auto-merge rules
+
+Proposed 2026-12-01. Some classes of PR, low-impact in most cases, are
+merged without a person when both the review and a rule allow it. This
+follows Qodo's auto-approval workflows (announced 2026-11-18). Their
+criteria are finding severity and category, how much the change touches,
+and compliance with the team's rules. Guards stop auto-approval for
+listed repositories, paths and authors (coding agents included). The
+decision is checked again on every commit and withdrawn when it no longer
+holds, and the approval names the workflow that granted it. Qodo either
+approves as a bot or only adds a label.
+
+How it fits this plan:
+
+- **The bot still never approves** ([P-8](README.md#principles), I-2 #8).
+  On each head SHA it computes an *eligibility verdict* and publishes it,
+  naming the rule and every guard it checked (a check run, or the output of
+  the existing `ai-review/<name>` check). The approval and the merge are
+  done by review-process's state workflow, with its own identity and
+  permissions, through GitHub auto-merge, and branch protection still
+  applies ([D-10](README.md#key-decisions),
+  [I-1](09-process-integration.md#i-1--what-lives-where)). To be raised
+  there ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there),
+  [Q-23](#open)).
+- **The verdict is code** ([P-1](README.md#principles)). A rule combines
+  mechanical conditions (every changed path matches the rule's globs, size
+  limits, author allowlist, labels, a dependency-bump pattern, CI green)
+  with conditions on the review result (no Important findings, no
+  `Needs human:` line, check completed as success rather than skipped, no
+  unresolved threads). The model contributes only its findings. No model is
+  asked whether a PR is safe to merge.
+- **The mechanical conditions bound the risk.** A subverted reviewer can
+  hide findings, so the model staying silent is never enough on its own.
+  Today C-3's worst case is a bad comment; with R-10 it becomes a merged PR
+  inside a rule's class. That is why every rule needs a mechanical limit on
+  what it lets in.
+- **Never eligible:** a PR that changes the rules, workflows, `REVIEW.md`,
+  `AGENTS.md`, `CODEOWNERS`, the bot's configuration or the agent directory
+  ([C-3](06-ci-and-security.md#c-3--trust-model) reviews such a PR under the
+  old versions); a PR from an outside contributor unless a rule says
+  otherwise ([C-4](06-ci-and-security.md#c-4--fork-pull-requests-and-authorization));
+  anything matched by a guard at any level.
+- **Rules come from the base branch or R-9**, never from the PR
+  ([D-7](README.md#key-decisions)).
+- **Per head SHA.** A push withdraws eligibility until the new run
+  completes. When the PR's author replies `[wrong]` to an Important
+  finding, that alone does not make the PR eligible.
+- **Shadow first** ([P-7](README.md#principles), [P-9](README.md#principles)).
+  Every rule starts by recording its verdict without acting on it. The
+  harvest compares "would have merged" with what then happened: people
+  asked for changes, people raised findings the bot missed
+  ([O-1](10-metrics.md#o-1--what-is-measured)), or the change was reverted.
+  A rule starts acting through a merged change, after its shadow numbers
+  have been reviewed in the console ([Q-24](#open)).
+- **Audit.** The run record keeps the verdict, the rule, the rules SHA and
+  the guards checked ([A-6](02-architecture.md#a-6--run-record)); the
+  console lists every decision.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Rule and guard schema; evaluator as pure code in `core` | Fixtures for each condition and each guard; a guard at any level blocks; a PR touching a never-eligible file is never eligible |
+| 2 | Verdict in the run record, shadow only | Recorded on every run, published nowhere; changes nothing on the PR |
+| 3 | Shadow outcomes in the harvest, per-PR record and report | Each "would have merged" PR on a fixture timeline is matched with what followed: change requests, people's findings, revert |
+| 4 | Verdict published on the PR; review-process acts on it | A rule switched to acting causes a merge through the state workflow; a push before the merge withdraws it |
+
+Exit: one rule acts on the pilot after a shadow period in which no PR it
+would have merged was later changed at a person's request or reverted.
+
 ## Deferred on purpose
 
 **R-D.** Known techniques, listed so nobody rediscovers them, and not to be
@@ -230,6 +367,7 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-15 | How the extension is loaded | Both: the package is loaded by path for `/review-bot`, in CI and interactively, and the command passes the extension to each role session in-process |
 | Q-16 | Cost of timed-out steps | Mark the step `usageComplete: false` and report how many there were; no estimate. Totals can be reported with and without such steps if needed ([A-6](02-architecture.md#a-6--run-record)) |
 | Q-20 | Where the bot's settings live (decided 2026-11-22) | The `reviewBot` key of the agent directory's `settings.json`: pi keeps and exposes unknown keys ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
+| Q-22 | May knowledge come from an organization rules repository as well as the reviewed repository? (decided 2026-12-01) | Yes. A rules repository per organization, changed only by a merged PR; the console edits rules by opening PRs there and stores none itself. Read at a SHA recorded in the run record. P-10 and D-6 amended, D-20 added ([R-9](#r-9--central-rules)) |
 | — | Built-in review guidance | None; knowledge comes from the repository ([A-5](02-architecture.md#a-5--knowledge-sources)) |
 | — | Approval flow (state labels, human review requests) | Lives in review-process, not in the bot ([I-1](09-process-integration.md#i-1--what-lives-where)) |
 
@@ -240,4 +378,7 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
 | Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
-| Q-20 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Open: the owner is finding out for bob. Decides the input of R-3 step 6 |
+| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Open: the owner is finding out for bob. Decides the input of R-3 step 6 |
+| Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
+| Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
+| Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |

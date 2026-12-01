@@ -81,8 +81,10 @@ resolution and the review-state workflow), not by the bot.
 **P-10 — The repository owns what matters.** The bot ships a review
 *method* and no review *guidance*. What to focus on, what not to flag, and
 what to skip come from the repository's own `AGENTS.md`, `REVIEW.md` and
-vendored guidelines. A lesson learned is written back to those files or to
-CI, never to a bot-private store.
+vendored guidelines, and from the organization's rules repository
+([R-9](07-roadmap.md#r-9--central-rules)), which changes only through merged
+pull requests like any other repository. A lesson learned is written back to
+those files or to CI, never to a bot-private store.
 
 **P-9 — Measure first, optimize later.** Cost and latency are recorded from
 the first run but not optimized until real usage shows where the money goes.
@@ -98,7 +100,7 @@ start.
 | D-3 | Do **not** build on Pi Durable now; keep stage boundaries so it can be adopted later | [F-4](01-foundation-pi.md#f-4--pi-durable-decision) |
 | D-4 | Findings are emitted through a typed tool call, never parsed from prose. Guaranteed unless an operator's module replaces the output tools | [A-3](02-architecture.md#a-3--finding) |
 | D-5 | Review state lives in GitHub (hidden markers in the bot's own comments, which its check runs record); the review job itself needs no database | [S-7](03-review-pipeline.md#s-7--publish) |
-| D-6 | Knowledge is the repository's own `AGENTS.md`, `REVIEW.md` and vendored guidelines; no built-in guidance, no bot-private format | [A-5](02-architecture.md#a-5--knowledge-sources) |
+| D-6 | Knowledge is the repository's own `AGENTS.md`, `REVIEW.md` and vendored guidelines, plus the organization's rules repository (D-20); no built-in guidance, no bot-private format | [A-5](02-architecture.md#a-5--knowledge-sources) |
 | D-7 | Knowledge is always read from the base branch, never from the PR head | [C-3](06-ci-and-security.md#c-3--trust-model) |
 | D-8 | Start with one reviewer plus a verifier; add reviewer fan-out only when the eval harness shows it pays | [S-4](03-review-pipeline.md#s-4--review) |
 | D-9 | Learning runs offline on a schedule, not inside the review job | [L-1](04-learning-loop.md#l-1--shape-of-the-loop) |
@@ -112,6 +114,7 @@ start.
 | D-17 | Metrics are pulled by the harvest job from run records and the GitHub API, stored with the run records, and optionally exported from there; the review job pushes nothing | [O-2](10-metrics.md#o-2--how-the-numbers-are-collected) |
 | D-18 | Configuration follows pi: any pi module can be loaded; providers, models, packages and the bot's own settings (`reviewBot` in `settings.json`) live in an operator pi agent directory | [F-7](01-foundation-pi.md#f-7--configuration-follows-pi) |
 | D-19 | The trust line is a merge: nothing from a PR is executed or becomes configuration without one. What maintainers merged, modules included, is trusted and shares the process with the job's credentials | [C-3](06-ci-and-security.md#c-3--trust-model) |
+| D-20 | Central rules, organization-wide or per repository, live in a rules repository per organization and change only through merged pull requests. The console edits them by opening pull requests and stores none itself. The run record names the rules SHA (decided 2026-12-01, [Q-22](07-roadmap.md#decided-2026-11-15)) | [R-9](07-roadmap.md#r-9--central-rules) |
 
 ## Glossary
 

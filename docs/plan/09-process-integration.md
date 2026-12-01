@@ -103,3 +103,9 @@ contract in I-2.
   `review/human` label; review-process should state it, and
   `review-metrics` and the harvest job should share the definition of every
   timing ([O-3](10-metrics.md#o-3--relation-to-review-metrics)).
+- **Auto-merge (proposed, [R-10](07-roadmap.md#r-10--auto-merge-rules)).**
+  The bot would publish an eligibility verdict per head SHA and still never
+  approve. The approval and the merge (an approving identity and GitHub
+  auto-merge) belong to the state workflow. It would also need a state for
+  "merging without a person" and a definition of how that counts in
+  `review-metrics`.
