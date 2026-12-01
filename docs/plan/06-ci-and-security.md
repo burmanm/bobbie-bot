@@ -224,6 +224,13 @@ outside the container) and, in a separate job with only `issues: write`,
 posts one report issue per reviewed repository in the reports repository.
 Posting refuses a user's token; the report's reads accept one.
 
+As built (R-5 step 6): the learn workflow's `propose` job runs only with
+`REVIEW_BOT_LEARN_PRS=on`. Its container gets an App token with
+`contents: write`, `pull-requests: write` and `issues: write` on the
+reviewed repositories, the store read-only and no model key; it opens PRs
+from `agent/review-learn/<id>` only. Drafting and validation, which run a
+model, are separate commands outside that job (Q-54).
+
 ## C-6 — Model provider
 
 First deployment uses **OpenRouter**, which pi supports natively

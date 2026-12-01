@@ -6,8 +6,9 @@
 # harvested outcomes (L-4 steps 1-3), adds each repository's per-line
 # REVIEW.md data (L-6) and its learn PRs' acceptance (L-8), commits the
 # result to review-bot-learn/ here, and posts it with the Loop A report to
-# one issue per reviewed repository in this repository. No model; nothing
-# is written to a reviewed repository.
+# one issue per reviewed repository in this repository. No model runs here.
+# Nothing is written to a reviewed repository until learn PRs are switched
+# on (L-8 "report-only start").
 #
 #   report    an App token with contents: read and issues: read on the
 #             listed repositories reads their REVIEW.md and learn PRs; the
@@ -17,6 +18,12 @@
 #             the container.
 #   publish   this repository's GITHUB_TOKEN with issues: write only posts
 #             the report issues; nothing else is in that job.
+#   propose   only with REVIEW_BOT_LEARN_PRS=on: an App token with contents:
+#             write, pull-requests: write and issues: write on the listed
+#             repositories opens a PR from agent/review-learn/<id> for each
+#             proposal in the store that a replay validated (L-4 step 7),
+#             within the review budget, never twice (L-8). The store is
+#             read-only to it; it gets no model key.
 #
 # Configuration (docs/installing.md, "Learn"), in the reports repository:
 #   REVIEW_BOT_HARVEST_REPOS          repositories of this owner, by name (the
@@ -24,6 +31,9 @@
 #   REVIEW_BOT_LEARN_APP_ID           App installed on them with contents: read
 #   secrets.REVIEW_BOT_LEARN_APP_PRIVATE_KEY   and issues: read
 #   REVIEW_BOT_LEARN                  "off" stops the job (L-8 kill switch)
+#   REVIEW_BOT_LEARN_PRS              "on" opens learn PRs (the App then needs
+#                                     contents, pull-requests and issues: write)
+#   REVIEW_BOT_LEARN_MAX_OPEN         open learn PRs per repository (default 2)
 #   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE as in review-bot.yml
 name: review-bot-learn
 
@@ -154,4 +164,57 @@ jobs:
           token: ${{ github.token }}
           name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
           out-dir: learn-out
+          image: ${{ vars.REVIEW_BOT_IMAGE }}
+
+  propose:
+    if: vars.REVIEW_BOT_LEARN != 'off' && vars.REVIEW_BOT_LEARN_PRS == 'on' && (inputs.repos != '' || vars.REVIEW_BOT_HARVEST_REPOS != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # this repository: the store with the proposals
+    steps:
+      - name: Repositories to learn from
+        id: list
+        shell: bash
+        env:
+          NAMES: ${{ inputs.repos || vars.REVIEW_BOT_HARVEST_REPOS }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          read -r -a names <<<"$(tr ',\n' '  ' <<<"$NAMES")"
+          [[ ${#names[@]} -gt 0 ]] || { echo "::error title=review-bot::no repositories to learn from"; exit 1; }
+          repos=()
+          for n in "${names[@]}"; do
+            [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=review-bot::not a repository name of this owner: $n"; exit 1; }
+            repos+=("$OWNER/$n")
+          done
+          echo "names=$(IFS=,; echo "${names[*]}")" >>"$GITHUB_OUTPUT"
+          echo "repos=${repos[*]}" >>"$GITHUB_OUTPUT"
+      - name: Token for learn PRs on the reviewed repositories
+        id: write
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.REVIEW_BOT_LEARN_APP_ID }}
+          private-key: ${{ secrets.REVIEW_BOT_LEARN_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.list.outputs.names }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+      - name: Check out this repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: reports
+          persist-credentials: false
+      - name: Open learn PRs (L-4 step 7, L-8)
+        id: propose
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: learn-propose
+          token: ${{ steps.write.outputs.token }}
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          repos: ${{ steps.list.outputs.repos }}
+          store-dir: reports/review-bot
+          max-open: ${{ vars.REVIEW_BOT_LEARN_MAX_OPEN }}
           image: ${{ vars.REVIEW_BOT_IMAGE }}

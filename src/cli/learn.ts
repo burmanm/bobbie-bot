@@ -34,6 +34,7 @@ import { listLabelled, proposalStats, readReviewMd, upsertReportIssue } from "..
 import { DEFAULT_LEARNER_LIMITS, DEFAULT_MAX_DRAFTS, draftProposals } from "../learn/draft.ts";
 // validate.ts loads the replay and with it pi: imported when `validate` runs (F-7).
 import type { ValidateOptions } from "../learn/validate.ts";
+import { DEFAULT_MAX_OPEN, type ProposeResult, proposeForRepo } from "../learn/propose.ts";
 import { readVariants, VariantsError } from "../eval/variants.ts";
 import { tmpdir } from "node:os";
 import { type FetchLike, type GitHubClient, gitHubClientFromEnv } from "../platform/github-client.ts";
@@ -83,6 +84,18 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   runs; fail or inconclusive otherwise. The verdict goes
                   into the proposal; corpus, eval report and verdict into
                   --out. Reads PRs with gh, like eval
+  review-bot learn propose --store <dir> [--repo o/r]... [--name main] [--max-open ${DEFAULT_MAX_OPEN}]
+                  [--server-url https://github.com]
+                  L-4 step 7: each proposal validated by a replay with a
+                  real model becomes a PR from agent/review-learn/<id> to
+                  the default branch, labelled agent/review-learn, with the
+                  evidence and the replay's verdict. Not when a labelled PR
+                  or issue already carries it (open, merged or closed: a
+                  rejected proposal does not come back), not over
+                  --max-open open learn PRs, not when REVIEW.md changed
+                  since drafting (L-8). GH_TOKEN: an App installation token
+                  with contents: write, pull-requests: write, issues: write
+                  on the repository (C-5); user tokens are refused
   review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
                   Post each issue.md under --dir (from learn report --out)
                   as that repository's report issue in --issue-repo,
@@ -128,6 +141,7 @@ export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = 
   if (sub === "publish") return runLearnPublish(rest, io, deps);
   if (sub === "draft") return runLearnDraft(rest, io, deps);
   if (sub === "validate") return runLearnValidate(rest, io, deps);
+  if (sub === "propose") return runLearnPropose(rest, io, deps);
   io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
   return 2;
 }
@@ -529,4 +543,64 @@ async function runLearnValidate(argv: string[], io: Io, deps: LearnDeps): Promis
     }
     throw e;
   }
+}
+
+async function runLearnPropose(argv: string[], io: Io, deps: LearnDeps): Promise<number> {
+  const env = deps.env ?? process.env;
+  let a;
+  try {
+    a = parseArgs({
+      args: argv,
+      options: { store: { type: "string" }, repo: { type: "string", multiple: true }, name: { type: "string" }, "max-open": { type: "string" }, "server-url": { type: "string" } },
+      strict: true,
+      allowPositionals: false,
+    }).values;
+  } catch (e) {
+    io.stderr(`learn propose: ${(e as Error).message}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const name = a.name ?? "main";
+  const problems: string[] = [];
+  if (a.store === undefined || a.store === "") problems.push("--store is required");
+  for (const repo of a.repo ?? []) if (!REPO_RE.test(repo)) problems.push(`--repo must be owner/name: ${JSON.stringify(repo)}`);
+  if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
+  const maxOpen = a["max-open"] === undefined ? DEFAULT_MAX_OPEN : /^[0-9]{1,2}$/.test(a["max-open"]) ? Number(a["max-open"]) : NaN;
+  if (Number.isNaN(maxOpen)) problems.push("--max-open must be a whole number (L-8: 1 or 2)");
+  let serverUrl = "https://github.com";
+  try {
+    serverUrl = checkServerUrl(a["server-url"] ?? env.GITHUB_SERVER_URL ?? serverUrl);
+  } catch (e) {
+    problems.push(`--server-url: ${(e as Error).message}`);
+  }
+  if (problems.length > 0) {
+    io.stderr(`learn propose: ${problems.join("; ")}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  let client: GitHubClient;
+  try {
+    // Writes: an installation token only (C-5).
+    client = gitHubClientFromEnv(env, { ...(deps.fetch ? { fetch: deps.fetch } : {}), log: (l) => io.stderr(`${l}\n`) });
+  } catch (e) {
+    io.stderr(`learn propose: ${(e as Error).message}\n`);
+    return 2;
+  }
+  const store = new DirectoryStore(a.store!, name);
+  const results: Array<ProposeResult | { repo: string; error: string }> = [];
+  let failed = false;
+  for (const repo of a.repo !== undefined ? [...new Set(a.repo)] : await store.listRepos()) {
+    try {
+      const r = await proposeForRepo({ client, store, repo, name, maxOpen, serverUrl, log: (l) => io.stderr(`${l}\n`) });
+      if (r.errors.length > 0) failed = true;
+      io.stderr(`learn propose ${repo}: ${r.opened.length} opened, ${r.waiting.length} waiting for the review budget, ${r.skipped.length} skipped\n`);
+      results.push(r);
+    } catch (e) {
+      // One repository that fails does not stop the others.
+      const msg = e instanceof Error ? e.message : String(e);
+      io.stderr(`learn propose ${repo}: failed: ${msg}\n`);
+      results.push({ repo, error: msg });
+      failed = true;
+    }
+  }
+  io.stdout(`${JSON.stringify({ results }, null, 2)}\n`);
+  return failed ? 1 : 0;
 }

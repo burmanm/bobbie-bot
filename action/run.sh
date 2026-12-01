@@ -444,6 +444,22 @@ case "$cmd" in
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
     ;;
 
+  learn-propose)
+    # Learn PRs (R-5 step 6, L-4 step 7, L-8): with GH_TOKEN, an App token
+    # with contents: write, pull-requests: write and issues: write on the
+    # reviewed repositories, open a PR from agent/review-learn/<id> for each
+    # validated proposal in the store (mounted read-only). No model.
+    store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
+    args=(learn propose --store /store --name "$name")
+    repo_flags
+    if [[ -n "${RB_MAX_OPEN:-}" ]]; then
+      [[ "$RB_MAX_OPEN" =~ ^[0-9]{1,2}$ ]] || fail "invalid max-open: $RB_MAX_OPEN"
+      args+=(--max-open "$RB_MAX_OPEN")
+    fi
+    docker_args+=(-e GH_TOKEN -v "$store:/store:ro")
+    untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
+    ;;
+
   learn-publish)
     # Posts each repository's report issue (L-1) in this repository (repo)
     # with GH_TOKEN (issues: write here, nothing on the reviewed ones). The

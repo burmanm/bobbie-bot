@@ -607,6 +607,17 @@ and push of that job, and with only `issues: write` by the separate
 `publish` job, whose container posts the issues. No token can write to a
 reviewed repository.
 
+**Learn PRs** (L-4 step 7) are off until the owner trusts the proposals
+(L-8 "report-only start"). Set `REVIEW_BOT_LEARN_PRS=on` and give the App
+**Contents: write**, **Pull requests: write** and **Issues: write**; the
+workflow's `propose` job then opens a PR from `agent/review-learn/<id>` for
+each proposal in the store that a replay validated (`learn validate`,
+below), at most `REVIEW_BOT_LEARN_MAX_OPEN` (default 2) open at a time.
+Close a learn PR to reject it: it is not proposed again. The token cannot
+be limited to `agent/*` branches; protect the default branch with a
+ruleset if the App must never write it (Q-57). The App opens the PR, so the
+repository's CI runs on it (C-5).
+
 Run the same report on a workstation with a user's token (it only reads):
 
 ```bash
@@ -681,6 +692,7 @@ checks out the PR, and nothing from the PR is executed anywhere.
 | `review` | the model provider key (review step only); the App private key with the App identity | pull-requests: write, checks: write; on private repositories with the history tools also contents: read, issues: read | Post one review, thread replies, resolve its own threads, the check; upload the run record | Push, merge, approve, change labels, read other secrets, write to the repository or storage, run anything from the snapshot |
 | `learn` report (reports repository) | the learn App's private key | its App token: contents: read, issues: read on the listed repositories; the job's `GITHUB_TOKEN`: contents: write on the reports repository, for checkout and push only | Read the store, each repository's `REVIEW.md` and learn PRs; write the report files | Write to a reviewed repository; run a model; run anything from a PR |
 | `learn` publish (reports repository) | none | issues: write on the reports repository | Create and edit its own report issues | Anything else |
+| `learn` propose (reports repository, `REVIEW_BOT_LEARN_PRS=on`) | the learn App's private key | its App token: contents: write, pull-requests: write, issues: write on the listed repositories; the job's `GITHUB_TOKEN`: contents: read | Read the store; create `agent/review-learn/<id>` branches, commit `REVIEW.md` there, open and label learn PRs | Write the default branch (by its code; see Q-57), run a model, run anything from a PR |
 
 ### The review job
 

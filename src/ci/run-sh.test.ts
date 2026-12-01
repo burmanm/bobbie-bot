@@ -257,6 +257,19 @@ test("learn (R-5): the store read-only, the out directory read-write, GH_TOKEN b
   }
 });
 
+test("learn-propose (R-5): the store read-only, GH_TOKEN by name, no provider key, max-open checked", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "reports", "review-bot"), { recursive: true });
+  const ok = await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_REPOS: "o/a o/b", RB_MAX_OPEN: "1", OPENROUTER_API_KEY: "sk-or-secret" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "reports", "review-bot")}:/store:ro`]);
+  assert.ok(!flagValues(argv, "-e").includes("OPENROUTER_API_KEY"));
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), ["learn", "propose", "--store", "/store", "--name", "main", "--repo", "o/a", "--repo", "o/b", "--max-open", "1"]);
+  assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_MAX_OPEN: "two" })).code, 2);
+  assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "nope" })).code, 2);
+});
+
 test("learn-publish (R-5): the out directory read-only, the issue in repo, nothing else", async () => {
   const s = setup();
   mkdirSync(join(s.dir, "learn-out"), { recursive: true });

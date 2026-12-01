@@ -208,6 +208,19 @@ corpus, the eval report (E-5) and the verdict are written as files.
 Validation runs where `eval` runs, not in the learn workflow
 ([Q-54](07-roadmap.md#open)).
 
+As built (R-5 step 6, `src/learn/propose.ts`, `review-bot learn propose`,
+the learn workflow's `propose` job): step 7. A proposal whose replay
+passed with a real model (a scripted replay is no evidence, E-4) becomes a
+PR from `agent/review-learn/<id>` to the default branch, labelled
+`agent/review-learn`. The branch is made at the default branch's head and
+gets one commit that changes `REVIEW.md` from the blob that was read; the
+PR body has the edit, the learner's rationale, the evidence with links to
+the threads, and the replay's verdict per source PR, all model and reply
+text inert. No PR when `REVIEW.md` changed since drafting, when a
+labelled PR or issue already carries the proposal's marker (open, merged
+or closed), or over the review budget ([Q-55](07-roadmap.md#open),
+[Q-56](07-roadmap.md#open)).
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in
@@ -309,6 +322,15 @@ What the bot owes this activity:
 ## L-8 — Guardrails
 
 From RP `04-maintenance-agents.md` §1, applied to harvest and learn:
+
+As built (R-5 steps 3 and 6): *report-only start*: learn PRs need
+`REVIEW_BOT_LEARN_PRS=on`; *review budget*: `--max-open` (default 2) of the
+bot's open learn PRs per repository, the rest waiting; *no duplicates*: a
+hidden marker per proposal on its PR, checked against every labelled PR
+and issue; *kill switch*: `REVIEW_BOT_LEARN=off` stops every job;
+*measured*: merged against closed unmerged in the report, flagged below
+50 %; *least privilege*: the code writes only `agent/review-learn/<id>`
+branches, which the App token itself cannot enforce ([Q-57](07-roadmap.md#open)).
 
 - **Report-only start.** The learn job first runs for a few cycles writing
   only its report issue. It opens PRs once its owner trusts the proposals.

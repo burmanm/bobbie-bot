@@ -251,3 +251,35 @@ test("validate: usage errors exit 2; an unknown proposal or a bad variants file 
     assert.match(missing.err.join(""), /no proposal 0123456789ab for o\/r/);
   });
 });
+
+test("propose: an installation token opens the validated proposal's PR; a user's token is refused (C-5); usage errors", async () => {
+  const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
+  const { validatedProposal, REVIEW_MD } = await import("../learn/learn-fake.ts");
+  for (const args of [["propose"], ["propose", "--store", "s", "--max-open", "x"], ["propose", "--store", "s", "--repo", "bad"]]) {
+    const c = io();
+    assert.equal(await runLearnCommand(args, c.io, { env: { GH_TOKEN: "ghs_x" } }), 2, args.join(" "));
+  }
+  await withLearnStore(async (root) => {
+    const gh = new FakeLearnGitHub();
+    gh.addRepo("o/r", { "REVIEW.md": "## Focus on\n" });
+    gh.addRepo("other/s");
+    const user = io();
+    assert.equal(await runLearnCommand(["propose", "--store", root], user.io, { env: { GH_TOKEN: "gho_user" }, fetch: gh.fetch }), 2);
+    assert.match(user.err.join(""), /C-5/);
+    const c = io();
+    assert.equal(await runLearnCommand(["propose", "--store", root], c.io, { env: { GH_TOKEN: "ghs_app", GITHUB_API_URL: "https://api.github.test" }, fetch: gh.fetch }), 0, c.err.join(""));
+    const out = JSON.parse(c.out.join("")) as { results: Array<{ repo: string; opened: unknown[] }> };
+    assert.deepEqual(out.results.map((r) => [r.repo, r.opened.length]), [["o/r", 0], ["other/s", 0]], "no proposals: nothing to do, nothing read");
+    assert.deepEqual(gh.writes(), []);
+  });
+  await withLearnStore(async (root, store) => {
+    await store.putProposal(validatedProposal("0123456789ab"));
+    const gh = new FakeLearnGitHub();
+    gh.addRepo("o/r", { "REVIEW.md": REVIEW_MD });
+    gh.addRepo("other/s");
+    const c = io();
+    assert.equal(await runLearnCommand(["propose", "--store", root, "--repo", "o/r", "--max-open", "1"], c.io, { env: { GH_TOKEN: "ghs_app", GITHUB_API_URL: "https://api.github.test" }, fetch: gh.fetch }), 0, c.err.join(""));
+    assert.match(c.err.join(""), /learn propose o\/r: 1 opened/);
+    assert.equal(gh.repos.get("o/r")!.issues.filter((i) => i.pr !== undefined).length, 1);
+  });
+});

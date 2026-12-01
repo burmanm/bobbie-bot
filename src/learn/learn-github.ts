@@ -9,6 +9,13 @@
  * Writes, on the reports repository (issues: write): the report issue of
  * each reviewed repository, found by its hidden marker on a Bot-authored
  * issue, edited in place, created once. Its state is left as people set it.
+ *
+ * Writes, on a reviewed repository (contents: write, pull-requests: write,
+ * issues: write; R-5 step 6): a learn PR. A branch `agent/review-learn/<id>`
+ * made at the default branch's head, one commit changing `REVIEW.md` from
+ * the blob that was read (so a file changed in between is not
+ * overwritten), the PR, its label. Nothing else is written; the default
+ * branch is never.
  */
 import { LEARN_LABEL, learnIssueMarker, type LearnIssue, type ProposalStats } from "../core/index.ts";
 import { GitHubApiError, type GitHubClient } from "../platform/github-client.ts";
@@ -149,4 +156,54 @@ export async function upsertReportIssue(client: GitHubClient, issueRepo: string,
   if (existing.body === issue.body && existing.title === issue.title) return { action: "unchanged", number: existing.number };
   await client.request("PATCH", `repos/${issueRepo}/issues/${existing.number}`, { body: { title: issue.title, body: issue.body } });
   return { action: "updated", number: existing.number };
+}
+
+// ---- a learn PR (R-5 step 6) ---------------------------------------------------
+
+export interface LearnPrInput {
+  /** `agent/review-learn/<id>`. */
+  branch: string;
+  base: { branch: string; commit: string };
+  /** The new `REVIEW.md` and the blob SHA of the one it replaces. */
+  reviewMd: { text: string; blobSha: string };
+  commitMessage: string;
+  title: string;
+  body: string;
+}
+
+interface PullJson {
+  number?: number;
+}
+
+/** Branch, commit, PR and label. Throws on the first failure; what was made stays for the error to name. */
+export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPrInput): Promise<{ number: number }> {
+  checkRepo(repo);
+  if (!/^agent\/review-learn\/[0-9a-f]{12}$/.test(i.branch)) throw new Error(`a learn PR's branch must be agent/review-learn/<id>: ${JSON.stringify(i.branch)}`);
+  if (!/^[0-9a-f]{40}$/.test(i.base.commit)) throw new Error("the base commit must be a 40-hex SHA");
+  try {
+    await client.request("POST", `repos/${repo}/git/refs`, { body: { ref: `refs/heads/${i.branch}`, sha: i.base.commit } });
+  } catch (e) {
+    if (!(e instanceof GitHubApiError) || e.status !== 422) throw e;
+    // Left by an earlier attempt that stopped before the commit: still at the base, so use it.
+    const head = await client.request<BranchJson>("GET", `repos/${repo}/branches/${encodeURIComponent(i.branch)}`);
+    if (head.data?.commit?.sha !== i.base.commit) throw new Error(`${repo}: branch ${i.branch} already exists with other commits and no learn PR; delete it to propose again`);
+  }
+  await client.request("PUT", `repos/${repo}/contents/REVIEW.md`, {
+    body: { message: i.commitMessage, content: Buffer.from(i.reviewMd.text, "utf8").toString("base64"), sha: i.reviewMd.blobSha, branch: i.branch },
+    // The blob SHA makes a repeat fail rather than commit twice; nothing to probe.
+    idempotent: false,
+  });
+  const owner = repo.split("/")[0]!;
+  const created = await client.request<PullJson>("POST", `repos/${repo}/pulls`, {
+    body: { title: i.title, body: i.body, head: i.branch, base: i.base.branch, maintainer_can_modify: true },
+    probe: async () => {
+      const open = await client.request<PullJson[]>("GET", `repos/${repo}/pulls?head=${encodeURIComponent(`${owner}:${i.branch}`)}&state=all`);
+      const n = open.data?.[0]?.number;
+      return n === undefined ? undefined : { number: n };
+    },
+  });
+  const number = created.data?.number;
+  if (!Number.isSafeInteger(number)) throw new Error(`${repo}: opening the learn PR returned no number`);
+  await client.request("POST", `repos/${repo}/issues/${number}/labels`, { body: { labels: [LEARN_LABEL] }, idempotent: true });
+  return { number: number! };
 }

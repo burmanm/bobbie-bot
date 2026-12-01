@@ -3,6 +3,8 @@
  * branch and files, issues and PRs with labels, and the git-data calls a
  * learn PR needs. Records every request. Not imported by production code.
  */
+import { createHash } from "node:crypto";
+import { applyReviewMdEdit, type LearnProposal, PROPOSAL_SCHEMA_VERSION, type ProposalValidation } from "../core/index.ts";
 import type { FetchLike } from "../platform/github-client.ts";
 
 export interface FakeLearnUser {
@@ -176,7 +178,12 @@ export class FakeLearnGitHub {
       repo.branches.set(branch, commit);
       return json(200, { commit: { sha: commit } });
     }
+    if (r.method === "GET" && rest === "/pulls") {
+      const head = u.searchParams.get("head")?.split(":")[1];
+      return json(200, repo.issues.filter((i) => i.pr !== undefined && (head === undefined || i.pr.head === head)).map((i) => ({ number: i.number, state: i.state, head: { ref: i.pr!.head } })));
+    }
     if (r.method === "POST" && rest === "/pulls") {
+      if (!repo.branches.has(String(body.head))) return json(422, { message: "head does not exist" });
       const issue = this.addIssue(m[1]!, { title: String(body.title), body: String(body.body ?? ""), user: this.as, pr: { head: String(body.head), base: String(body.base), merged: false } });
       return json(201, { number: issue.number, html_url: `https://github.test/${m[1]}/pull/${issue.number}` });
     }
@@ -197,3 +204,54 @@ export class FakeLearnGitHub {
 }
 
 export { blobSha as fakeBlobSha };
+
+export const REVIEW_MD = "## Focus on\n\n1. Nil maps.\n\n## Don't flag\n\n- Style.\n";
+const sha = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+
+/** A drafted proposal for o/r whose replay with a real model passed. */
+export function validatedProposal(id: string, over: Partial<LearnProposal> = {}, v: Partial<ProposalValidation> = {}, reviewMd = REVIEW_MD): LearnProposal {
+  const edit = over.edit ?? { op: "add" as const, section: "Don't flag", text: `Per-request caches (${id}).` };
+  const applied = applyReviewMdEdit(reviewMd, edit);
+  if (!applied.ok) throw new Error(applied.reason);
+  return {
+    tool: "review-bot",
+    toolVersion: "0.0.0",
+    repo: "o/r",
+    generatedAt: "2026-11-30T00:00:00.000Z",
+    kind: "learn-proposal",
+    schemaVersion: PROPOSAL_SCHEMA_VERSION as 1,
+    name: "main",
+    id,
+    action: "dont-flag",
+    cluster: {
+      kind: "outcomes",
+      outcome: "intentional",
+      category: "correctness",
+      pattern: "pkg/**/*.go",
+      prs: [1, 2, 3],
+      findings: [1, 2, 3].map((n) => ({ prNumber: n, commentId: String(100 + n), runId: `run-${n}`, fingerprint: "a".repeat(64), path: `pkg/c${n}.go`, startLine: 3, endLine: 4, tag: "important" as const, mechanizable: false, counted: true, reason: "per request on purpose", actorRole: "maintainer" as const })),
+      missed: [],
+    },
+    reviewMd: { sha256: sha(reviewMd) },
+    status: "drafted",
+    edit,
+    editedSha256: sha(applied.text),
+    rationale: "Three maintainers said the cache is per request.",
+    learner: { model: "openrouter/x", servedModels: ["x"], costUsd: 0.01, usageComplete: true, outcome: "ok" },
+    validation: {
+      verdict: "pass",
+      reasons: [],
+      at: "2026-12-01T00:00:00.000Z",
+      runsPerCase: 3,
+      editedSha256: sha(applied.text),
+      servedModels: ["vendor/model-1"],
+      scripted: false,
+      costUsd: 1.25,
+      cases: [{ id: "pr-1", prNumber: 1, runId: "run-1", headSha: "2".repeat(40), runs: { baseline: 3, candidate: 3 }, unwanted: [{ path: "pkg/c1.go", startLine: 3, endLine: 4, baseline: 3, candidate: 0 }], keep: [], missed: [] }],
+      skipped: [],
+      ...v,
+    },
+    ...over,
+  };
+}
+

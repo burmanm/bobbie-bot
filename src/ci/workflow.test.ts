@@ -467,10 +467,13 @@ test("learn: weekly and by hand, never on a PR event; each job exactly its permi
   assert.deepEqual(Object.keys(learnWf.on).sort(), ["schedule", "workflow_dispatch"]);
   assert.doesNotMatch(learnText, /pull_request/);
   assert.equal(learnWf.concurrency["cancel-in-progress"], false);
-  assert.deepEqual(Object.keys(learnWf.jobs), ["report", "publish"]);
+  assert.deepEqual(Object.keys(learnWf.jobs), ["report", "publish", "propose"]);
   assert.deepEqual(learnWf.jobs.report!.permissions, { contents: "write" });
   assert.deepEqual(learnWf.jobs.publish!.permissions, { issues: "write" });
+  assert.deepEqual(learnWf.jobs.propose!.permissions, { contents: "read" });
   assert.match(learnWf.jobs.report!.if!, /vars\.REVIEW_BOT_LEARN != 'off'/);
+  // L-8 "report-only start": PRs only when switched on, and the kill switch stops them too.
+  assert.match(learnWf.jobs.propose!.if!, /vars\.REVIEW_BOT_LEARN != 'off' && vars\.REVIEW_BOT_LEARN_PRS == 'on'/);
   assert.equal(learnWf.jobs.publish!.needs, "report");
   for (const job of Object.values(learnWf.jobs)) assert.ok(job["timeout-minutes"] !== undefined);
 });
@@ -494,7 +497,7 @@ test("learn report: the container gets a read-only App token (contents, issues) 
   assert.equal(co.with?.repository, undefined, "checks out the reports repository itself");
   assert.equal(steps.at(-1)!.env?.REPORTS_TOKEN, "${{ github.token }}");
   const declared = new Set(Object.keys(action.inputs));
-  for (const s of [...steps, ...learnWf.jobs.publish!.steps]) for (const k of s.uses !== undefined && ACTION.test(s.uses) ? Object.keys(s.with ?? {}) : []) assert.ok(declared.has(k), `undeclared action input ${k}`);
+  for (const s of [...steps, ...learnWf.jobs.publish!.steps, ...learnWf.jobs.propose!.steps]) for (const k of s.uses !== undefined && ACTION.test(s.uses) ? Object.keys(s.with ?? {}) : []) assert.ok(declared.has(k), `undeclared action input ${k}`);
 });
 
 test("learn publish: only GITHUB_TOKEN with issues: write, on this repository; no App token, no checkout, no secret", () => {
@@ -517,4 +520,28 @@ test("learn: every action pinned by SHA; scripts parse and carry no expression; 
   }
   const list = (wf: typeof learnWf, job: string) => wf.jobs[job]!.steps.find((s) => s.id === "list")!.run!.replace(/harvest|learn from/g, "");
   assert.equal(list(learnWf, "report"), list(centralWf, "harvest"));
+});
+
+test("learn propose: the App token writes contents, pull requests and issues on the listed repositories only; no model key; the store read-only", () => {
+  const steps = learnWf.jobs.propose!.steps;
+  const tok = steps.find((s) => s.id === "write")!;
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(tok.with ?? {}).filter(([k]) => k.startsWith("permission-"))),
+    { "permission-contents": "write", "permission-pull-requests": "write", "permission-issues": "write" },
+  );
+  assert.equal(tok.with?.repositories, "${{ steps.list.outputs.names }}");
+  const p = steps.find((s) => s.id === "propose")!;
+  assert.equal(p.with?.command, "learn-propose");
+  assert.equal(p.with?.token, "${{ steps.write.outputs.token }}");
+  assert.equal(p.with?.["store-dir"], "reports/review-bot");
+  assert.equal(p.with?.["provider-env"], undefined);
+  assert.doesNotMatch(JSON.stringify(steps), /OPENROUTER|API_KEY/);
+  assert.equal(steps.find((s) => s.id === "checkout")!.with?.["persist-credentials"], false);
+  // The report job's token stays read-only.
+  assert.deepEqual(
+    Object.keys(learnWf.jobs.report!.steps.find((s) => s.id === "read")!.with ?? {}).filter((k) => k.startsWith("permission-")).map((k) => learnWf.jobs.report!.steps.find((s) => s.id === "read")!.with![k]),
+    ["read", "read"],
+  );
+  const list = (job: string) => learnWf.jobs[job]!.steps.find((s) => s.id === "list")!.run;
+  assert.equal(list("propose"), list("report"));
 });
