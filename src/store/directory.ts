@@ -73,7 +73,8 @@ async function listDir(path: string): Promise<string[]> {
   try {
     return (await readdir(path)).sort();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
+    // A file where a directory was expected (a README at the store's root) lists nothing.
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" || (e as NodeJS.ErrnoException).code === "ENOTDIR") return [];
     throw e;
   }
 }
@@ -204,6 +205,18 @@ export class DirectoryStore implements Store {
       .filter((n): n is string => n !== undefined)
       .map(Number)
       .sort((a, b) => a - b);
+  }
+
+  async listRepos(): Promise<string[]> {
+    const out: string[] = [];
+    for (const owner of await listDir(this.root)) {
+      if (!OWNER_RE.test(owner)) continue;
+      for (const name of await listDir(join(this.root, owner))) {
+        if (!NAME_RE.test(name) || /^\.+$/.test(name)) continue;
+        if ((await listDir(join(this.root, owner, name, this.name))).length > 0) out.push(`${owner}/${name}`);
+      }
+    }
+    return out.sort();
   }
 
   async getHarvestState(repo: string): Promise<HarvestState | undefined> {

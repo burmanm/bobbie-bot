@@ -51,6 +51,8 @@ export interface Store {
   getPrMetrics(repo: string, prNumber: number): Promise<PrMetrics | undefined>;
   /** PR numbers with a metrics record stored. */
   listPrMetricsPrs(repo: string): Promise<number[]>;
+  /** Repositories (`owner/name`) with any of this reviewer's data, sorted. */
+  listRepos(): Promise<string[]>;
   getHarvestState(repo: string): Promise<HarvestState | undefined>;
   putHarvestState(repo: string, state: HarvestState): Promise<PutResult>;
 }

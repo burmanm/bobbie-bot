@@ -7,6 +7,7 @@ export * from "./schemas.ts";
 export * from "./run-record.ts";
 export * from "./outcomes.ts";
 export * from "./pr-metrics.ts";
+export * from "./report.ts";
 export * from "./saved-scripts.ts";
 export * from "./diff.ts";
 export * from "./review-md.ts";

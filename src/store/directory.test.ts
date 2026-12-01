@@ -174,3 +174,15 @@ test("each reviewer has its own part of the store; names are checked", async () 
     for (const bad of ["", "..", "a/b", "-x", "x".repeat(42)]) assert.throws(() => new DirectoryStore(root, bad), StoreError, bad);
   });
 });
+
+test("listRepos: the repositories with this reviewer's data, sorted; other files at the root are ignored", async () => {
+  await withStore(async (s, root) => {
+    assert.deepEqual(await s.listRepos(), []);
+    await writeFile(join(root, "README"), "reports\n");
+    await mkdir(join(root, ".git"), { recursive: true });
+    await s.putOutcomes(prOutcomes({ repo: "z/b", prNumber: 1, toolVersion: "0.0.0", generatedAt: "2026-11-20T10:00:00Z", findings: [] }));
+    await s.putHarvestState("a/c", { schemaVersion: 1, openPrs: [] });
+    await new DirectoryStore(root, "security").putHarvestState("m/x", { schemaVersion: 1, openPrs: [] });
+    assert.deepEqual(await s.listRepos(), ["a/c", "z/b"]);
+  });
+});

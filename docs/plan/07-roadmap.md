@@ -129,7 +129,15 @@ implemented 2026-12-01: the per-PR metrics record, with the PR timeline
 read by the harvest; the definitions it chose are in
 [10-metrics.md](10-metrics.md#o-1--what-is-measured) ("As built"). Left for
 later: per-run runner queue time from the Actions jobs API, and escaped bugs
-from `Follow-up to: #N`.
+from `Follow-up to: #N`. Step 4 implemented 2026-12-01: `review-bot report`
+builds the weekly aggregates per repository from the store's metrics and
+outcome records alone, as JSON (`kind: "report"`) and Markdown, broken down
+by served models and method-skill hash; its definitions are in
+[10-metrics.md](10-metrics.md#aggregates) ("As built"). The learn job does
+not post it to its report issue yet, and the per-`REVIEW.md`-line outcome
+mix of E-3 needs the learn job's clustering (L-4). The Prometheus series a
+later `MetricsSink` exports are named in
+[O-5](10-metrics.md#o-5--prometheus-series); the delivery is Q-26.
 
 Step 6 exists because an ACP agent reports usage only if it sends it over
 ACP (`usage` on the prompt response, `usage_update` for cost). Without it
@@ -387,3 +395,4 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
 | Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
+| Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |

@@ -519,6 +519,32 @@ GH_TOKEN=$(gh auth token) node src/cli/main.ts harvest --store ~/review-store \
   per-organization rule of A-7: it is yours to keep private.
 - Artifacts expire (90 days by default), so harvest at least that often.
 
+### The Loop A report
+
+`review-bot report` turns a store into the weekly report (E-3, O-1
+"Aggregates"): per repository and ISO week, PRs merged and closed, rounds
+to pass, cost per PR and per published Important finding, outcome shares,
+the share of PRs with nothing to fix, missed findings per PR, and the PR
+timings, broken down by served models and method-skill hash. It reads only
+the store's metrics and outcome records: no token, no network.
+
+```bash
+node src/cli/main.ts report --store ~/review-store --since 2026-11-01 > report.md
+node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operator --format json
+```
+
+- Default: every repository in the store with this reviewer's (`--name`)
+  data. `--since` starts at the Monday of the ISO week it falls in.
+- A PR belongs to the week it was merged or closed in; open PRs are only
+  counted in an "open now" line. The definitions are in
+  [10-metrics.md](plan/10-metrics.md#aggregates) ("As built").
+- The same store gives the same output, byte for byte, so the report can
+  be committed next to the store and diffed.
+- Everything taken from the store (model ids, hashes, paths of missed
+  findings, which come from PR threads) is shown as inert code, so the
+  Markdown is safe to post in an issue (H-51). The learn job will post it
+  to its report issue (L-4); until then, post it by hand.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,
