@@ -116,13 +116,22 @@ In order, each step one change that passes typecheck and tests:
 | # | Step | Done when |
 |---|---|---|
 | 1 | Outcome records and the store: L-2's signals as pure code in `core`; `Store` with a directory implementation for a reports repository ([A-7](02-architecture.md#a-7--store)) | Every L-2 row the harvest can detect has a test. Storing the same records twice changes no file. Nothing from a thread reply counts unless a person wrote it; a marker counts only on a comment a run record lists |
-| 2 | `review-bot harvest` and its workflow: run-record artifacts since the last harvest, review threads, writes to the store ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected)) | A fake GitHub with two PRs harvested twice gives the same store. The job has only `actions: read` and `pull-requests: read` on the reviewed repository and executes nothing from a PR or an artifact |
-| 3 | Per-PR metrics record ([O-1](10-metrics.md#o-1--what-is-measured)): runs, rounds, cost, findings and outcomes, human comments, missed findings, timings | Each per-PR row of O-1 has a test on a fixture timeline |
+| 2 | `review-bot harvest` and its workflow: run-record artifacts since the last harvest, review threads, writes to the store ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected)). Several repositories per run, from the reviewed repository's workflow, the reports repository's workflow or a workstation ([A-7](02-architecture.md#a-7--store)) | A fake GitHub with two PRs harvested twice gives the same store. The job has only `actions: read` and `pull-requests: read` on the reviewed repositories and executes nothing from a PR or an artifact. With a user's token the client sends only reads (H-79); a repository that cannot be read does not stop the others |
+| 3 | Per-PR metrics record ([O-1](10-metrics.md#o-1--what-is-measured)): runs, rounds, cost, findings and outcomes, human comments, missed findings, timings | Each per-PR row of O-1 has a test on a fixture timeline. Cost from steps with incomplete usage (ACP agents that report none) is shown apart, never as 0 |
 | 4 | Loop A report: outcome shares, rounds-to-pass, weekly aggregates from the store, as Markdown and JSON ([E-3](05-evaluation.md#e-3--metrics)) | The report is rebuilt from the store alone, and its text is inert (H-51) |
 | 5 | Eval: corpus manifest in `evals/`, `review-bot eval` replay with a capturing platform, mechanical diff, offline metrics ([E-2](05-evaluation.md#e-2--corpus), [E-4](05-evaluation.md#e-4--replay-harness)) | A fixture corpus replayed with the scripted model gives E-3's four numbers; two variants give "newly hit" and "no longer hit" |
+| 6 | ACP usage post-processor: a per-agent tool, named in the ACP agent definition, that runs after an ACP step and reads the agent's own logs or files (bob first) to fill the step's tokens, cost and served model when the agent did not report them over ACP. The result says where each figure came from (ACP, post-processor, or none) and whether the cost is billed or estimated; it never replaces figures the agent reported over ACP. Only numbers and model ids enter the run record, never log text, since the artifact can be public ([A-6](02-architecture.md#a-6--run-record)) | A fixture of bob's log gives the step's usage; a missing or unreadable log leaves `usageComplete: false`; nothing from the log but the parsed numbers reaches the record. Blocked on Q-20 |
 
 Steps 1 and 2 implemented 2026-12-01 (branch `r3-measurement`); the
-harvest has not run against GitHub yet.
+harvest has not run against GitHub yet. Harvesting several repositories,
+from the reports repository or a workstation, added the same day.
+
+Step 6 exists because an ACP agent reports usage only if it sends it over
+ACP (`usage` on the prompt response, `usage_update` for cost). Without it
+the step's cost is 0 with `usageComplete: false`, and the job log does not
+help: the agent's stderr is kept only as a 4 KiB tail for error messages.
+The figures have to be read where the agent writes them, during or right
+after the step, on the machine that ran it.
 
 Exit: baseline numbers on the eval set; the acceptance procedure
 ([E-5](05-evaluation.md#e-5--acceptance-procedure)) is usable.
@@ -231,3 +240,4 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
 | Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
+| Q-20 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Open: the owner is finding out for bob. Decides the input of R-3 step 6 |

@@ -380,11 +380,11 @@ case "$cmd" in
     ;;
 
   harvest)
-    # The harvest job (A-7, O-2): reads this repository's workflow artifacts
-    # and review threads with GH_TOKEN (actions: read, pull-requests: read)
-    # and writes the store directory. Only that directory is mounted; the
-    # reports repository's token never enters the container (the workflow
-    # commits and pushes after this step).
+    # The harvest job (A-7, O-2): reads the workflow artifacts and review
+    # threads of this repository, or of each of `repos`, with GH_TOKEN
+    # (actions: read, pull-requests: read) and writes the store directory.
+    # Only that directory is mounted; the reports repository's token never
+    # enters the container (the workflow commits and pushes after this step).
     store="${RB_STORE_DIR:-}"
     [[ "$store" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ! "/$store/" =~ /\.\.?/ ]] || fail "store-dir must be a relative directory in the workspace: $store"
     mkdir -p "$store"
@@ -392,12 +392,21 @@ case "$cmd" in
     store="$(cd "$store" && pwd -P)"
     workflow="${RB_WORKFLOW:-.github/workflows/review-bot.yml}"
     [[ "$workflow" =~ ^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$ ]] || fail "invalid workflow: $workflow"
-    args=(harvest --store /store --repo "$repo" --name "$name" --workflow "$workflow")
+    args=(harvest --store /store --name "$name" --workflow "$workflow")
+    read -r -a repos <<<"$(tr '\n' ' ' <<<"${RB_REPOS:-}")"
+    if [[ ${#repos[@]} -eq 0 ]]; then repos=("$repo"); fi
+    for r in "${repos[@]}"; do
+      [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || fail "invalid repository in repos: $r"
+      args+=(--repo "$r")
+    done
     if [[ -n "${RB_SINCE:-}" ]]; then
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] || fail "since must be an ISO time in UTC, e.g. 2026-11-01T00:00:00Z"
       args+=(--since "$RB_SINCE")
     fi
-    if [[ -n "${RB_PR:-}" ]]; then need_pr "$RB_PR"; args+=(--pr "$RB_PR"); fi
+    if [[ -n "${RB_PR:-}" ]]; then
+      [[ ${#repos[@]} -eq 1 ]] || fail "pr needs exactly one repository"
+      need_pr "$RB_PR"; args+=(--pr "$RB_PR")
+    fi
     docker_args+=(-e GH_TOKEN -v "$store:/store")
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
     ;;

@@ -179,6 +179,13 @@ inputs:
   workflow:
     description: "harvest: the review workflow file whose artifacts are harvested"
     default: .github/workflows/review-bot.yml
+  repos:
+    description: >-
+      harvest: the repositories to harvest (owner/name, separated by spaces
+      or newlines) instead of repo, for a harvest run from the reports
+      repository. The token must read each one (actions: read,
+      pull-requests: read).
+    default: ""
   work-dir:
     description: Working directory shared by the steps of one job (default $RUNNER_TEMP/review-bot)
     default: ""
@@ -290,5 +297,6 @@ runs:
         RB_STORE_DIR: ${{ inputs.store-dir }}
         RB_SINCE: ${{ inputs.since }}
         RB_WORKFLOW: ${{ inputs.workflow }}
+        RB_REPOS: ${{ inputs.repos }}
         RB_WORK_DIR: ${{ inputs.work-dir }}
       run: '"$GITHUB_ACTION_PATH/run.sh" run'

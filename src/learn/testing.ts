@@ -89,9 +89,32 @@ export interface Seen {
   auth: boolean;
 }
 
-/** A fetch-level fake of the GitHub endpoints the harvest reads. */
+/**
+ * A fetch-level fake of the GitHub endpoints the harvest reads, for one
+ * repository; `fakeFetch` serves several, routed by repository.
+ */
+export function fakeFetch(fakes: FakeHarvestGitHub[]): FetchLike {
+  return async (url, init) => {
+    const u = new URL(url);
+    let target: FakeHarvestGitHub | undefined;
+    if (u.origin === BLOB) {
+      const id = Number(u.pathname.split("/").pop());
+      target = fakes.find((f) => f.artifacts.some((a) => a.id === id));
+    } else if (u.pathname === "/graphql") {
+      const v = (JSON.parse(String(init.body)) as { variables: { owner: string; name: string } }).variables;
+      target = fakes.find((f) => f.repo === `${v.owner}/${v.name}`);
+    } else {
+      target = fakes.find((f) => u.pathname.startsWith(`/repos/${f.repo}/`));
+    }
+    return target ? target.fetch(url, init) : new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+  };
+}
+
 export class FakeHarvestGitHub {
-  readonly repo = "o/r";
+  readonly repo: string;
+  constructor(repo = "o/r") {
+    this.repo = repo;
+  }
   artifacts: FakeArtifact[] = [];
   runs = new Map<number, FakeRun>();
   pulls = new Map<number, { state: "open" | "closed"; author: string }>();
@@ -125,22 +148,24 @@ export class FakeHarvestGitHub {
         more ? { link: `<${API}/repos/${this.repo}/actions/artifacts?per_page=100&page=${page + 1}>; rel="next"` } : {},
       );
     }
-    if ((m = /^\/repos\/o\/r\/actions\/artifacts\/(\d+)\/zip$/.exec(p))) {
+    const r = `/repos/${this.repo}`;
+    if (p.startsWith(`${r}/`) && (m = /^\/actions\/artifacts\/(\d+)\/zip$/.exec(p.slice(r.length)))) {
       const id = Number(m[1]);
       if (this.failing.has(id)) return new Response("boom", { status: 500 });
       return new Response(null, { status: 302, headers: { location: `${BLOB}/art/${id}` } });
     }
-    if ((m = /^\/repos\/o\/r\/actions\/runs\/(\d+)$/.exec(p))) {
-      const r = this.runs.get(Number(m[1]));
-      return r ? json(r) : new Response("{}", { status: 404 });
+    if (p.startsWith(`${r}/`) && (m = /^\/actions\/runs\/(\d+)$/.exec(p.slice(r.length)))) {
+      const run = this.runs.get(Number(m[1]));
+      return run ? json(run) : new Response("{}", { status: 404 });
     }
-    if ((m = /^\/repos\/o\/r\/pulls\/(\d+)$/.exec(p))) {
+    if (p.startsWith(`${r}/`) && (m = /^\/pulls\/(\d+)$/.exec(p.slice(r.length)))) {
       const n = Number(m[1]);
       const pr = this.pulls.get(n);
       return pr ? json({ number: n, state: pr.state, user: { login: pr.author } }) : new Response("{}", { status: 404 });
     }
     if (p === "/graphql" && method === "POST") {
-      const body = JSON.parse(String(init.body)) as { variables: { number: number } };
+      const body = JSON.parse(String(init.body)) as { variables: { owner: string; name: string; number: number } };
+      if (`${body.variables.owner}/${body.variables.name}` !== this.repo) return json({ data: { repository: null }, errors: [{ type: "NOT_FOUND", message: "no such repository" }] });
       const ts = this.threads.get(body.variables.number) ?? [];
       return json({
         data: {

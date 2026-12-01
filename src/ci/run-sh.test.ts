@@ -206,9 +206,13 @@ test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-wri
   assert.deepEqual(mounts, [`${join(s.dir, "reports", "review-bot")}:/store`]);
   assert.ok(existsSync(join(s.dir, "reports", "review-bot")));
   assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), [
-    "harvest", "--store", "/store", "--repo", "k8ssandra/cass-operator", "--name", "main",
-    "--workflow", ".github/workflows/review-bot.yml", "--since", "2026-11-01T00:00:00Z", "--pr", "7",
+    "harvest", "--store", "/store", "--name", "main", "--workflow", ".github/workflows/review-bot.yml",
+    "--repo", "k8ssandra/cass-operator", "--since", "2026-11-01T00:00:00Z", "--pr", "7",
   ]);
+  // repos (the reports repository's harvest) replaces repo; spaces or newlines.
+  const many = await run(s, { RB_COMMAND: "harvest", RB_STORE_DIR: "review-bot", RB_REPOS: "o/a  o/b\nother/c\n" });
+  assert.equal(many.code, 0, many.stderr);
+  assert.deepEqual(flagValues(many.calls.at(-1)!, "--repo"), ["o/a", "o/b", "other/c"]);
   for (const bad of [
     { RB_STORE_DIR: "" },
     { RB_STORE_DIR: "/abs" },
@@ -216,6 +220,8 @@ test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-wri
     { RB_STORE_DIR: "s", RB_SINCE: "yesterday" },
     { RB_STORE_DIR: "s", RB_WORKFLOW: "../x.yml" },
     { RB_STORE_DIR: "s", RB_PR: "x" },
+    { RB_STORE_DIR: "s", RB_REPOS: "o/a ../b" },
+    { RB_STORE_DIR: "s", RB_REPOS: "o/a o/b", RB_PR: "7" },
   ]) {
     assert.equal((await run(s, { RB_COMMAND: "harvest", ...bad })).code, 2, JSON.stringify(bad));
   }

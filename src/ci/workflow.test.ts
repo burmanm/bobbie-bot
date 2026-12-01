@@ -5,7 +5,8 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -374,4 +375,79 @@ test("harvest: every action pinned by SHA; no expression in a script", () => {
     assert.ok(s.run === undefined || !s.run.includes("${{"), String(s.name));
   }
   execFileSync("bash", ["-n"], { input: harvestWf.jobs.harvest!.steps.at(-1)!.run! });
+});
+
+// ---- the harvest from the reports repository (A-7, O-2, L-8) ---------------
+
+const centralText = read("workflows/review-bot-reports-harvest.yml");
+const centralWf = parse(centralText) as {
+  on: Record<string, unknown>;
+  permissions: Record<string, string>;
+  concurrency: { group: string; "cancel-in-progress": boolean };
+  jobs: Record<string, Job & { if?: string }>;
+};
+
+test("central harvest: scheduled and by hand, never on a PR event; contents: write on the reports repository only; kill switch", () => {
+  assert.deepEqual(centralWf.permissions, {});
+  assert.deepEqual(Object.keys(centralWf.on).sort(), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(Object.keys(centralWf.jobs), ["harvest"]);
+  const job = centralWf.jobs.harvest!;
+  assert.deepEqual(job.permissions, { contents: "write" });
+  assert.match(job.if!, /vars\.REVIEW_BOT_HARVEST != 'off'/);
+  assert.ok(job["timeout-minutes"] !== undefined);
+  assert.equal(centralWf.concurrency["cancel-in-progress"], false);
+  // The same group as the per-repository harvest: one writer per reviewer.
+  assert.equal(centralWf.concurrency.group, harvestWf.concurrency.group);
+});
+
+test("central harvest: the container gets a read-only App token for the listed repositories; GITHUB_TOKEN stays in checkout and push", () => {
+  const steps = centralWf.jobs.harvest!.steps;
+  const read = steps.find((s) => s.id === "read")!;
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(read.with ?? {}).filter(([k]) => k.startsWith("permission-"))),
+    { "permission-actions": "read", "permission-pull-requests": "read" },
+  );
+  assert.equal(read.with?.repositories, "${{ steps.list.outputs.names }}");
+  assert.equal(read.with?.owner, "${{ github.repository_owner }}");
+
+  const h = steps.find((s) => s.id === "harvest")!;
+  assert.match(h.uses!, ACTION);
+  assert.equal(h.with?.command, "harvest");
+  assert.equal(h.with?.token, "${{ steps.read.outputs.token }}");
+  assert.equal(h.with?.repos, "${{ steps.list.outputs.repos }}");
+  assert.equal(h.with?.["store-dir"], "reports/review-bot");
+  assert.doesNotMatch(JSON.stringify(h), /github\.token|secrets\./);
+  const declared = new Set(Object.keys(action.inputs));
+  for (const k of Object.keys(h.with ?? {})) assert.ok(declared.has(k), `undeclared action input ${k}`);
+
+  const co = steps.find((s) => s.id === "checkout")!;
+  assert.equal(co.with?.["persist-credentials"], false);
+  assert.equal(co.with?.repository, undefined, "checks out the reports repository itself");
+  const push = steps.at(-1)!;
+  assert.equal(push.env?.REPORTS_TOKEN, "${{ github.token }}");
+  assert.match(push.if!, /always\(\)/);
+  assert.doesNotMatch(centralText, /pull_request/);
+});
+
+test("central harvest: every action pinned by SHA; scripts parse and carry no expression", () => {
+  for (const s of centralWf.jobs.harvest!.steps) {
+    if (s.uses) assert.ok(PINNED.test(s.uses) || ACTION.test(s.uses), `not pinned by SHA: ${s.uses}`);
+    assert.ok(s.run === undefined || !s.run.includes("${{"), String(s.name));
+    if (s.run !== undefined) execFileSync("bash", ["-n"], { input: s.run });
+  }
+});
+
+test("central harvest: the repository list becomes owner/name for harvest and names for the App token; bad names fail", () => {
+  const script = centralWf.jobs.harvest!.steps.find((s) => s.id === "list")!.run!;
+  const dir = mkdtempSync(join(tmpdir(), "central-harvest-"));
+  try {
+    const out = join(dir, "out");
+    const run = (names: string) =>
+      execFileSync("bash", ["-c", script], { env: { PATH: process.env.PATH, NAMES: names, OWNER: "org", GITHUB_OUTPUT: out }, stdio: ["ignore", "pipe", "pipe"] });
+    run("cass-operator, k8ssandra-operator\nmedusa-operator  ");
+    assert.equal(readFileSync(out, "utf8"), "names=cass-operator,k8ssandra-operator,medusa-operator\nrepos=org/cass-operator org/k8ssandra-operator org/medusa-operator\n");
+    for (const bad of ["", " , ", "other/repo", "a b;c"]) assert.throws(() => run(bad), JSON.stringify(bad));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
