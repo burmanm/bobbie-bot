@@ -1,5 +1,6 @@
 /** Shared builders for core unit tests. Not imported by production code. */
 import type { FindingOutcome, PrOutcomes } from "./outcomes.ts";
+import { gateRunRecord, type RunRecord } from "./run-record.ts";
 import type { PrMetrics } from "./pr-metrics.ts";
 import type { Finding, ProducerFinding } from "./schemas.ts";
 
@@ -109,4 +110,28 @@ export function findingOutcome(over: { [K in keyof FindingOutcome]?: FindingOutc
 /** A PR's outcomes record holding these findings. */
 export function prOutcomesWith(prNumber: number, findings: FindingOutcome[], repo = "o/r"): PrOutcomes {
   return { ...prOutcomesRecord({ repo, prNumber, published: findings.length }), findings };
+}
+
+/** A review run record of PR `pr` that published `findings` (default: none) and started at `at`. */
+export function runRecordWith(o: { pr: number; runId: string; at: string; findings?: Finding[]; repo?: string; baseSha?: string; headSha?: string }): RunRecord {
+  const at = new Date(o.at);
+  const r = gateRunRecord({
+    repo: o.repo ?? "o/r",
+    prNumber: o.pr,
+    baseSha: o.baseSha ?? "1".repeat(40),
+    headSha: o.headSha ?? "2".repeat(40),
+    runId: o.runId,
+    trigger: "pull_request_target",
+    startedAt: at,
+    finishedAt: at,
+    conclusion: "neutral",
+    summary: "x",
+    kind: "superseded",
+    piVersion: "1.5.2",
+    botVersion: "0.0.0",
+    fingerprintVersion: 1,
+  });
+  r.findings = o.findings ?? [];
+  r.run.result = { checkConclusion: "success", summary: "reviewed", publishedCommentIds: [] };
+  return r;
 }

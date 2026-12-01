@@ -46,6 +46,10 @@ test("usage errors exit 2 before the store is read", async () => {
     ["report", "--store", "s", "--format", "html"],
     ["report", "--store", "s", "--server-url", "http://github.com"],
     ["report", "--store", "s", "positional"],
+    ["report", "--store", "s", "--review-md", "REVIEW.md"],
+    ["report", "--store", "s", "--repo", "o/r", "--review-md", "x/y=REVIEW.md"],
+    ["report", "--store", "s", "--repo", "o/r", "--review-md", "a", "--review-md", "o/r=b"],
+    ["report", "--store", "s", "--prune-days", "0"],
   ]) {
     const c = io();
     assert.equal(await runLearnCommand(args, c.io, { env: {} }), 2, args.join(" "));
@@ -87,5 +91,33 @@ test("a store that cannot be read exits 1", async () => {
     const c = io();
     assert.equal(await runLearnCommand(["report", "--store", root], c.io, { env: {} }), 1);
     assert.match(c.err.join(""), /pr-7\.json/);
+  });
+});
+
+test("--review-md adds L-6's per-line data from the repository's run records; unreadable files exit 1", async () => {
+  await withLearnStore(async (root, store) => {
+    const { writeFile } = await import("node:fs/promises");
+    const { runRecordWith, finding } = await import("../core/test-fixtures.ts");
+    await store.putRunRecord(runRecordWith({ pr: 1, runId: "run-1", at: "2026-11-01T00:00:00Z", findings: [finding({ status: "published", ruleRefs: ["REVIEW.md: Focus on 1"] })] }));
+    const md = join(root, "REVIEW.md");
+    await writeFile(md, "## Focus on\n\n1. Nil maps.\n2. Context deadlines.\n");
+    const c = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--repo", "o/r", "--review-md", md, "--format", "json", "--prune-days", "30"], c.io, { env: {} }), 0, c.err.join(""));
+    const r = JSON.parse(c.out.join("")) as LearnReport;
+    const rules = r.repos[0]!.rules!;
+    assert.equal(rules.lines.find((l) => l.label === "Focus on 1")!.citations, 3);
+    assert.equal(rules.window.days, 30);
+    assert.equal(rules.spotCheck.length, 1);
+
+    const named = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--review-md", `o/r=${md}`], named.io, { env: {} }), 0);
+    assert.match(named.out.join(""), /REVIEW\.md` lines \(L-6\)/);
+    assert.doesNotMatch(named.out.join("").split("## `other/s`")[1] ?? "", /REVIEW\.md` lines/);
+
+    const missing = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--repo", "o/r", "--review-md", join(root, "nope.md")], missing.io, { env: {} }), 1);
+    const unknown = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--review-md", `x/y=${md}`], unknown.io, { env: {} }), 1);
+    assert.match(unknown.err.join(""), /x\/y, which has no data/);
   });
 });

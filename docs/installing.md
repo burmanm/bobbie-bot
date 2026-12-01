@@ -565,6 +565,12 @@ node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --fo
   (L-8). A `fixed` counts whoever decided it.
 - `--server-url` (default `GITHUB_SERVER_URL`, else `https://github.com`)
   is used for links to the PRs and threads.
+- With `--review-md` (a copy of the repository's `REVIEW.md` from its
+  default branch; `owner/name=<file>` when several repositories are in the
+  report) it adds L-6's data: per line, how often findings cited it and
+  their outcomes, lines not cited in `--prune-days` (default 90) as prune
+  candidates, citations that match no line, and a spot-check of the newest
+  reviews with the lines they applied. Owners decide what to prune.
 - Suggested actions are only suggestions: the report proposes nothing by
   itself. Reply reasons and paths are shown as inert code (H-51).
 

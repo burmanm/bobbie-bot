@@ -2,7 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Value } from "typebox/value";
-import { buildLearnReport, type LearnInput, LearnReport, locationPattern, parseRuleRef, renderLearnMarkdown, ruleKey, threadLink } from "./learn.ts";
+import { buildLearnReport, type LearnInput, LearnReport, locationPattern, renderLearnMarkdown, threadLink } from "./learn.ts";
+import { parseRuleRef, ruleKey } from "./learn-rules.ts";
 import { assertInert, assertNoCommandLines } from "./markdown-testing.ts";
 import type { FindingOutcome } from "./outcomes.ts";
 import { findingOutcome, prMetricsRecord, prOutcomesWith } from "./test-fixtures.ts";

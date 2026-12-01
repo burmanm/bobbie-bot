@@ -213,6 +213,23 @@ been cited in a long window. Owners decide.
 It also supplies RP D5's spot-check ("does the reviewer follow
 `REVIEW.md`?") with a sample of reviews and the lines they applied.
 
+As built (R-5 step 2, `src/core/learn-rules.ts`, `learn report
+--review-md`): the lines are `REVIEW.md`'s headings and the top-level list
+items under each, numbered per heading (`Focus on 1`), as the method skill
+cites them. A citation is a published finding's `ruleRefs` entry, matched
+to a heading, a heading and item number, or the start of an item's text;
+citations of other files are counted per file, and citations that match no
+line are listed ([Q-49](07-roadmap.md#open)). Per line: citations, those in
+the window, PRs, the outcome mix and the last citation, timed by the run
+that published the finding. Prune candidates are items not cited in the
+window (90 days to the newest data), outside the sections that prevent or
+frame findings ("Don't flag", "Skip these paths", "Limits", "Needs a
+human", "What failure looks like here"), and only once the store's runs
+reach back to the window's start ([Q-48](07-roadmap.md#open)). Items marked
+`(CI)` are listed (L-3). The spot-check is the newest five runs in the
+window that published, with the lines their findings cited. Only the root
+`REVIEW.md`; per-area files (A-5) are not covered yet.
+
 ## L-7 — Teaching and interviewing, outside the bot
 
 A separate activity from the bot, and deliberately so. The expected setup

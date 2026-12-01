@@ -42,7 +42,9 @@ import { createHash } from "node:crypto";
 import { Type, type Static } from "typebox";
 import { type FindingOutcome, OUTCOMES, ACTOR_ROLES, type PrOutcomes } from "./outcomes.ts";
 import type { PrMetrics } from "./pr-metrics.ts";
+import { buildRulesData, ruleKey, RulesData } from "./learn-rules.ts";
 import { markdownTable, untrustedCell } from "./report.ts";
+import type { RunRecord } from "./run-record.ts";
 import { RUN_RECORD_TOOL } from "./run-record.ts";
 import { Category, Tag } from "./schemas.ts";
 
@@ -169,6 +171,8 @@ export const LearnRepo = Type.Object(
     /** Threshold ones first, then by PRs; every cluster, so the JSON is the data L-4 exports. */
     clusters: Type.Array(Cluster),
     missed: Type.Array(MissedCluster),
+    /** L-6: per `REVIEW.md` line, when the file was given. */
+    rules: Type.Optional(RulesData),
   },
   { additionalProperties: false },
 );
@@ -195,6 +199,10 @@ export interface LearnInputRepo {
   repo: string;
   outcomes: readonly PrOutcomes[];
   metrics: readonly PrMetrics[];
+  /** The default branch's root `REVIEW.md`, for L-6's per-line data. */
+  reviewMd?: string;
+  /** The repository's run records: citation times and the spot-check (L-6). */
+  records?: readonly RunRecord[];
 }
 
 export interface LearnInput {
@@ -203,44 +211,12 @@ export interface LearnInput {
   /** An ISO date or time; outcomes decided from then on. */
   since?: string;
   minPrs?: number;
+  /** L-6's window for "not cited", in days. */
+  pruneDays?: number;
   repos: readonly LearnInputRepo[];
 }
 
 // ---- keys ------------------------------------------------------------------
-
-/** A heading as REVIEW.md parsing compares it: case, emphasis and punctuation ignored. */
-export function normalizeRuleText(s: string): string {
-  return s
-    .replace(/\s+#+\s*$/, "")
-    .replace(/[*_`:.]/g, "")
-    .trim()
-    .toLowerCase()
-    .replace(/\s+/g, " ");
-}
-
-export interface RuleRef {
-  /** The knowledge file named before the heading, as written ("REVIEW.md"); absent when none is named. */
-  file?: string;
-  /** The heading, normalized. */
-  heading: string;
-}
-
-/**
- * A finding's `ruleRefs` entry: free text from the model, by the method
- * skill's convention "<file>: <heading>" ("REVIEW.md: Focus on 1").
- */
-export function parseRuleRef(ref: string): RuleRef {
-  const m = /^\s*([\w./-]*\.md)\s*(?::|#|>|—|-)\s*(.*)$/i.exec(ref);
-  if (m !== null) return { file: m[1]!, heading: normalizeRuleText(m[2]!) };
-  return { heading: normalizeRuleText(ref) };
-}
-
-/** The rule a cluster is keyed by: `<file>: <heading>`, or the heading alone. */
-export function ruleKey(ref: string): string | undefined {
-  const r = parseRuleRef(ref);
-  if (r.heading === "") return undefined;
-  return r.file === undefined ? r.heading : `${r.file}: ${r.heading}`;
-}
 
 /** The kind of file a path is, as a glob: `*_test.go`, `*.test.ts`, `*.go`, or the name when it has no extension. */
 function fileKind(name: string): string {
@@ -429,7 +405,7 @@ export function buildLearnReport(input: LearnInput): LearnReport {
       if (from > -Infinity && (Number.isNaN(end) || end < from)) continue;
       for (const l of m.missed.locations) missed.push({ prNumber: m.prNumber, ...l });
     }
-    repos.push({
+    const learnRepo: LearnRepo = {
       repo: r.repo,
       selected: {
         outcomes: entries.length,
@@ -439,7 +415,17 @@ export function buildLearnReport(input: LearnInput): LearnReport {
       },
       clusters: clusterOutcomes(r.repo, entries, minPrs),
       missed: clusterMissed(r.repo, missed, minPrs),
-    });
+    };
+    if (r.reviewMd !== undefined) {
+      learnRepo.rules = buildRulesData({
+        reviewMd: r.reviewMd,
+        sha256: createHash("sha256").update(r.reviewMd, "utf8").digest("hex"),
+        outcomes: r.outcomes,
+        records: r.records ?? [],
+        ...(input.pruneDays === undefined ? {} : { pruneDays: input.pruneDays }),
+      });
+    }
+    repos.push(learnRepo);
   }
   const report: LearnReport = {
     tool: RUN_RECORD_TOOL,
@@ -517,6 +503,60 @@ function clusterDetails(c: Cluster, repo: string, serverUrl: string): string[] {
   return out;
 }
 
+function mixCells(m: RulesData["lines"][number]["mix"]): string[] {
+  return [String(m.fixed), String(m.wrong), String(m.intentional), String(m.notWorthIt), String(m.unlabelled), String(m.open)];
+}
+
+/** L-6: per-line citations and outcome mix, prune candidates, unmatched citations, the spot-check. */
+function rulesMarkdown(d: RulesData, repo: string, server: string): string[] {
+  const out: string[] = ["### `REVIEW.md` lines (L-6)", ""];
+  out.push(
+    `Of the default branch's \`REVIEW.md\` (SHA-256 ${d.sha256.slice(0, 12)}): how often each line was cited by a published finding, and those findings' outcomes. ` +
+      `The window is the last ${d.window.days} days${d.window.start === undefined ? "" : ` (from ${d.window.start.slice(0, 10)})`}.`,
+    "",
+  );
+  const shown = d.lines.filter((l) => l.kind === "item" || l.citations > 0);
+  if (shown.length > 0) {
+    out.push(
+      ...markdownTable(
+        ["Line", "Cited (in window)", "PRs", "Fixed", "Wrong", "Intentional", "Not worth it", "Unlabelled", "Open", "Last cited"],
+        shown.map((l) => [
+          `${untrustedCell(l.label)}${l.ci ? " (CI)" : ""}${l.citable ? "" : " ¹"}`,
+          `${l.citations} (${l.citationsInWindow})`,
+          String(l.prs),
+          ...mixCells(l.mix),
+          l.lastCited === undefined ? "–" : l.lastCited.slice(0, 10),
+        ]),
+      ),
+    );
+    if (shown.some((l) => !l.citable)) out.push("¹ In a section that prevents or frames findings; never a prune candidate.", "");
+  } else {
+    out.push("The file has no list items and no line was cited.", "");
+  }
+  if (!d.window.covered) {
+    out.push(`No prune candidates: the store's runs do not reach back ${d.window.days} days.`, "");
+  } else if (d.pruneCandidates.length > 0) {
+    out.push(`**Prune candidates** (not cited in ${d.window.days} days; owners decide): ${d.pruneCandidates.map(untrustedCell).join(", ")}.`, "");
+  } else {
+    out.push(`No prune candidates: every line that can be cited was cited in the last ${d.window.days} days.`, "");
+  }
+  const ci = d.lines.filter((l) => l.ci);
+  if (ci.length > 0) out.push(`Lines marked (CI), waiting for a check (L-3): ${ci.map((l) => untrustedCell(l.label)).join(", ")}.`, "");
+  if (d.unmatched.length > 0) {
+    out.push(`Citations that match no line (renamed headings, or the model citing what is not there): ${d.unmatched.slice(0, 20).map((u) => `${untrustedCell(u.ref)} × ${u.count}`).join(", ")}.`, "");
+  }
+  if (d.otherFiles.length > 0) out.push(`Citations of other files: ${d.otherFiles.slice(0, 20).map((u) => `${untrustedCell(u.file)} × ${u.count}`).join(", ")}.`, "");
+  if (d.spotCheck.length > 0) {
+    out.push("#### Spot-check: does the reviewer follow `REVIEW.md`? (RP D5)", "", "The newest reviews in the window, with the lines their findings cited.", "");
+    for (const s of d.spotCheck) {
+      const cited = s.lines.length === 0 ? "no line" : s.lines.map(untrustedCell).join(", ");
+      out.push(`- ${threadLink(server, repo, s.prNumber)}, run ${untrustedCell(s.runId)} on ${s.startedAt.slice(0, 10)}: ${s.published} published; cited ${cited}${s.citingNone > 0 ? `; ${s.citingNone} cited no line` : ""}`);
+    }
+    out.push("");
+  }
+  return out;
+}
+
 export interface LearnMarkdownOptions {
   /** For links to PRs and threads; default https://github.com. */
   serverUrl?: string;
@@ -563,6 +603,7 @@ export function renderLearnRepoMarkdown(r: LearnReport, repo: LearnRepo, o: Lear
       out.push("");
     }
   }
+  if (repo.rules !== undefined) out.push(...rulesMarkdown(repo.rules, repo.repo, server));
   const quiet = above.filter((c) => c.action === "none").length;
   const below = repo.clusters.length - above.length + repo.missed.length - missedAbove.length;
   const tail: string[] = [];
