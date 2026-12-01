@@ -75,6 +75,7 @@ fields ([D-4](README.md#key-decisions)).
 | `confidence` | producer | Recorded for analysis only. **Never used as a gate** |
 | `status` | orchestrator | `proposed` → `verified` · `unverified` · `refuted` · `duplicate` · `over-limit` → `published` |
 | `statusReason` | orchestrator | Required for every non-published finding |
+| `postedIn` | orchestrator, optional | `summary` for a finding shown only in the summary, with no thread: an unverified Important finding under `unverified: summary` ([S-5](03-review-pipeline.md#s-5--verify), Q-8) |
 
 Two sibling output types, also tool-only:
 

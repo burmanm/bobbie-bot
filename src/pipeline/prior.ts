@@ -5,7 +5,7 @@
  * decoding proves the text well formed, and neither the login nor the
  * author type proves who wrote it. Everything else is someone else's comment.
  */
-import { decodeMarker, decodeOwnMarker } from "../core/index.ts";
+import { decodeMarker, decodeOwnMarker, type OwnThread } from "../core/index.ts";
 import type { PrComment } from "../platform/index.ts";
 
 export const OUTCOME_PREFIXES = ["wrong", "intentional", "not-worth-it"] as const;
@@ -101,4 +101,24 @@ export function derivePriorState(comments: readonly PrComment[], botId: string):
 /** Earlier findings to re-check: open threads with no outcome reply (S-6). */
 export function openPriorFindings(state: PriorState): PriorFinding[] {
   return state.findings.filter((f) => f.threadResolved !== true && f.outcomeReply === undefined);
+}
+
+/**
+ * This bot's earlier threads that still have lines at the current head, for
+ * S-6's guard against raising one again under another fingerprint
+ * (`dedupeAgainstOwnThreads`). Outdated threads (no line) are left out.
+ */
+export function ownThreads(state: PriorState): OwnThread[] {
+  return state.findings.flatMap((f): OwnThread[] => {
+    if (f.path === undefined || f.line === undefined) return [];
+    const thread: OwnThread = {
+      commentId: f.commentId,
+      path: f.path,
+      startLine: Math.min(f.startLine ?? f.line, f.line),
+      endLine: f.line,
+      state: f.outcomeReply !== undefined ? `answered [${f.outcomeReply}]` : f.threadResolved === true ? "resolved" : "open",
+    };
+    if (f.tag !== undefined) thread.tag = f.tag;
+    return [thread];
+  });
 }

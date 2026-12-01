@@ -49,6 +49,16 @@ with tools.
   skip or narrow a review.
 - Scope: **full** (first run or base changed) or **incremental** (only
   `lastReviewedSha..head`, plus re-checking earlier open findings; I-2 #9).
+  As built (R-4 step 1, `src/core/scope.ts`): "base changed" is read from
+  the two diffs the run already has, with no merge-base call. The run is
+  incremental only when every change since the last reviewed head is also a
+  change of the PR's own diff: a file the PR's diff does not touch, or a
+  line the commits since add that the PR's diff does not add, means the
+  base was merged in. A revert to the base's content looks the same and
+  also gives a full review; lines the base only removes are not seen
+  ([Q-41](07-roadmap.md#open)). A full round after the first says why in
+  the summary's first line and in the record (`run.scopeReason`), also when
+  the platform had no diff of the commits since (a force push).
 - Skip conditions (configurable): draft, `deps`-labelled dependency-only
   PRs, opt-out label, `round-cap` label, repository has no `REVIEW.md`
   ([A-5](02-architecture.md#a-5--knowledge-sources)). A skip completes the
@@ -177,6 +187,17 @@ RP's "conclusions from subagents are claims to verify"). It returns
 
 Drop only on proof. No filtering on a quality score.
 
+As built (R-4 step 3, for [Q-8](07-roadmap.md#decided-2026-11-15)): where an
+`unverified` Important finding goes is an option, `reviewBot.unverified`
+in `settings.json`, `--unverified`, or an eval variant's `unverified`.
+`post` (the default, as before) makes it a thread labelled unverified;
+`summary` lists it in the summary under "Unverified, not posted as
+threads", leaves it out of the count line's Important number, and opens no
+thread, so it does not block through conversation resolution. The record
+keeps it as `published` with `postedIn: "summary"`. The base branch's YAML
+cannot set it ([Q-43](07-roadmap.md#open)). Q-8 itself stays open until
+eval data compares the two.
+
 Nits are verified mechanically only; spending a model step on a nit is not
 worth it.
 
@@ -195,6 +216,16 @@ worth it.
     new head and prepare a **thread reply**: "Verified fixed at `<sha>`"
     with what was checked, or "Still open at `<sha>`" with the remaining
     case.
+  - this bot's earlier finding raised again in other words. As built (R-4
+    step 2, `dedupeAgainstOwnThreads`): a live Important or Nit finding
+    whose anchor overlaps the current lines of one of this bot's earlier
+    threads, open, answered or resolved, with the same tag, is a
+    `duplicate` naming that comment. It runs with the fingerprint check
+    before verification, so a repeat costs no verifier step. Unlike the
+    line rule above it may drop an Important finding: the bot's own thread
+    on those lines says what it is about, and anyone else's does not
+    (H-54). An outdated thread has no current lines and stops nothing
+    ([Q-42](07-roadmap.md#open)).
 - Apply limits from `REVIEW.md` (for example at most 3 Nits). Dropped nits
   are recorded, not posted. Important findings are never capped.
 

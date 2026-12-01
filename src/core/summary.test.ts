@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeMarker, decodeMarkers, encodeMarker, type SummaryMarker } from "./marker.ts";
-import { countLine, needsHumanBlock, needsHumanLine, preExistingItems, renderSummary, RESOLVE_LINE, summaryCounts } from "./summary.ts";
+import { countLine, needsHumanBlock, needsHumanLine, preExistingItems, renderSummary, RESOLVE_LINE, summaryCounts, unverifiedItems } from "./summary.ts";
 import { finding } from "./test-fixtures.ts";
 
 const SHA = "3dcbe09".padEnd(40, "0");
@@ -16,6 +16,25 @@ test("count line: plural, singular, nothing to fix, still-open earlier findings"
     countLine({ important: 0, nits: 0, preExisting: 0 }, 1),
     "**0 important, 0 nits, 0 pre-existing. 1 earlier finding is still open.**",
   );
+});
+
+test("unverified findings shown in the summary only: not counted as threads, listed with their place, said in the count line (Q-8)", () => {
+  const findings = [
+    finding({ tag: "important", status: "unverified", statusReason: "no verdict", postedIn: "summary", title: "Nil map after **Reset**", locations: [{ path: "a.go", startLine: 3, endLine: 4 }] }),
+    finding({ tag: "important", status: "verified", statusReason: "confirmed" }),
+  ];
+  assert.deepEqual(summaryCounts(findings), { important: 1, nits: 0, preExisting: 0 });
+  const items = unverifiedItems(findings);
+  assert.deepEqual(items, [{ title: "Nil map after **Reset**", tag: "important", location: { path: "a.go", startLine: 3, endLine: 4 } }]);
+  assert.equal(countLine({ important: 0, nits: 0, preExisting: 0 }, 0, 1), "**0 important, 0 nits, 0 pre-existing. 1 unverified finding is listed below.**");
+  const body = renderSummary({ counts: summaryCounts(findings), unverified: items, preExisting: [{ title: "Old" }], marker });
+  assert.ok(body.indexOf("**Unverified, not posted as threads:**") < body.indexOf("**Pre-existing:**"));
+  assert.ok(body.includes("\n- **Important:** Nil map after **Reset** (`a.go:3-4`)\n"));
+});
+
+test("a full round after the first says why (S-1)", () => {
+  const body = renderSummary({ round: { number: 3, headSha: SHA, fullBecause: "the base branch was merged in." }, counts: { important: 0, nits: 0, preExisting: 0 }, marker });
+  assert.match(body, /^Automated review, round 3\. It covers all of `3dcbe09`: the base branch was merged in\.\n/);
 });
 
 test("minimal summary starts with the count line and ends with the resolve line and marker", () => {

@@ -425,6 +425,23 @@ describe("refuted finding (S-5)", () => {
   });
 });
 
+describe("unverified findings in the summary only (S-5, Q-8)", () => {
+  test("with unverified: summary they open no thread, are listed in the summary and recorded as summary-only", async () => {
+    const { result, platform } = await run({ script: basicScript(), inputs: { models: { reviewer: "scripted/reviewer" }, unverified: "summary" } });
+    assert.equal(result.conclusion, "success");
+    const out = platform.output.review!;
+    assert.ok(!out.comments.some((c) => c.body.startsWith("**Important.**")), "no Important thread");
+    assert.ok(out.comments.some((c) => c.body.startsWith("**Nit.**")), "Nits are posted as before");
+    assert.match(out.body, /\n\*\*0 important, 1 nit, 1 pre-existing\. 2 unverified findings are listed below\.\*\*\n/);
+    assert.match(out.body, /\*\*Unverified, not posted as threads:\*\*[^\n]*\n- \*\*Important:\*\* Put after Reset panics on a nil map \(`pkg\/store\/store\.go:31`\)/);
+    assert.match(out.body, /listed in the summary as unverified, with no thread/);
+    const record = readRecord(result);
+    const put = record.findings.find((f) => /^Put after Reset/.test(f.title))!;
+    assert.equal(put.status, "published");
+    assert.equal(put.postedIn, "summary");
+  });
+});
+
 describe("posted text is inert end to end (H-51, C-3)", () => {
   const ATTACK = "![x](https://evil.example/p?q=PRIVATE) cc @org/team";
 
@@ -553,6 +570,68 @@ describe("incremental re-run (S-1 scope, S-6, I-2 #9)", () => {
       "no verifier step for the finding already posted, no re-check for the answered or reproduced ones",
     );
     assert.deepEqual(calls, ["reviewer", "reviewer", "verifier", "verifier", "verifier", "verifier"]);
+  });
+
+  test("the base branch merged in since the last review: the whole PR is reviewed again, and the record and summary say why (S-1)", async () => {
+    const dir = copyFixture("basic");
+    // The commits since the last review carry a file the PR does not change.
+    const baseOnly = ["diff --git a/docs/base.md b/docs/base.md", "index 1111111..2222222 100644", "--- a/docs/base.md", "+++ b/docs/base.md", "@@ -1,1 +1,2 @@", " a", "+b", ""].join("\n");
+    writeFileSync(join(dir, "compare", `${PRIOR_SHA}.diff`), baseOnly, { flag: "w" });
+    const comments: PrComment[] = [
+      {
+        id: "900",
+        kind: "review",
+        author: { login: "github-actions[bot]", type: "Bot" },
+        recordedBy: "ai-review/main",
+        body: `Automated review, round 1.\n\n${encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: PRIOR_SHA, fingerprintVersion: 1 })}\n`,
+      },
+    ];
+    const { result, platform, logs } = await run({ dir, script: basicScript(), reader: (f) => withComments(f, comments) });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    assert.equal(record.run.scope, "full");
+    assert.equal(record.run.round, 2);
+    assert.match(record.run.scopeReason!, /^the commits since `fedcba9` change `docs\/base\.md` beyond the pull request's own diff/);
+    assert.ok(logs.some((l) => l.startsWith("S-1 full review: ")));
+    assert.ok(record.run.files.some((f) => f.path === STORE), "the PR's own files are reviewed");
+    assert.ok(!record.run.files.some((f) => f.path === "docs/base.md"), "the base's change is not");
+    assert.match(platform.output.review!.body, /^Automated review, round 2\. It covers all of `89abcde`: the commits since `fedcba9` change `docs\/base\.md`/);
+  });
+
+  test("a finding raised again under another fingerprint on the lines of the bot's earlier thread is not posted or verified (S-6, I-2 #9)", async () => {
+    const bot = { login: "github-actions[bot]", type: "Bot" };
+    const own = { author: bot, recordedBy: "ai-review/main" };
+    const comments: PrComment[] = [
+      { id: "900", kind: "review", ...own, body: encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: "1".repeat(40), fingerprintVersion: 1 }) },
+      // "Get panics on a reset store" (line 25) in other words, answered [wrong].
+      { id: "1005", kind: "review-comment", ...own, path: STORE, line: 25, body: `**Important.** Reading after Reset can panic.\n\n${encodeMarker({ kind: "finding", bot: "ai-review/main", run: "r1", fingerprint: "d".repeat(64), fingerprintVersion: 1 })}\n` },
+      { id: "1006", kind: "review-comment", author: { login: "dev", type: "User" }, path: STORE, line: 25, inReplyTo: "1005", body: "[wrong] Reset re-creates the map" },
+    ];
+    const { result, platform } = await run({ script: basicScript(), reader: (f) => withComments(f, comments) });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    const get = record.findings.find((f) => /^Get panics/.test(f.title))!;
+    assert.equal(get.status, "duplicate");
+    assert.equal(get.statusReason, `already raised by this bot in comment 1005 at ${STORE}:25 (thread answered [wrong])`);
+    assert.ok(!record.run.steps.some((s) => s.name === `verify:${get.id}`), "no verifier step for a repeat");
+    assert.ok(!platform.output.review!.comments.some((c) => c.line === 25), "no second thread on those lines");
+    assert.equal(status(record, /^Put after Reset/), "published", "other findings are posted as before");
+  });
+
+  test("no diff of the commits since the last review (a force push): full, with the reason", async () => {
+    const comments: PrComment[] = [
+      {
+        id: "900",
+        kind: "review",
+        author: { login: "github-actions[bot]", type: "Bot" },
+        recordedBy: "ai-review/main",
+        body: encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: "1".repeat(40), fingerprintVersion: 1 }),
+      },
+    ];
+    const { result } = await run({ script: basicScript(), reader: (f) => withComments(f, comments) });
+    const record = readRecord(result);
+    assert.equal(record.run.scope, "full");
+    assert.match(record.run.scopeReason!, /could not be read as one diff \(the branch was rewritten/);
   });
 
   test("re-running on an already reviewed head is skipped (C-1 idempotent)", async () => {

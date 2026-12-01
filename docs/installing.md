@@ -150,6 +150,7 @@ merged.
 | `reviewBot.roles.<role>.tools` | Changes to the role's read-only default, in pi's `defaultTools` syntax: `"+codemode"` enables codemode for that role, `"+<tool>"` a tool from a listed package, `"-<tool>"` removes one |
 | `reviewBot.codemode.models` | `true` lets codemode scripts call `models.*` (default `false`) |
 | `reviewBot.limits`, `skip`, `ci`, `authorization` | As in `.review/review-bot.yaml`, which can only narrow them |
+| `reviewBot.unverified` | `post` (default): an Important finding the verifier could neither confirm nor refute is a thread labelled unverified. `summary`: it is listed in the summary only and opens no thread (Q-8). Not settable in the YAML |
 
 `models.json` (optional) holds custom providers and endpoints, extra model
 ids and `modelOverrides` (prices, context), in pi's format. Keys come from

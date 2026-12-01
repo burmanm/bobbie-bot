@@ -171,8 +171,51 @@ justified by it.
   repeats across bots and humans.
 - Per-area `REVIEW.md`.
 
+Most of this was built before the phase started: the verifier step with
+`submit_verdict`, mechanical grounding, the re-check of this bot's open
+threads with "Verified fixed" / "Still open" replies, resolving its own
+fixed threads and the incremental scope came with the pipeline in R-1
+(2026-11-18; S-5, S-6, S-7, Q-9), and per-area `REVIEW.md` (skip paths and
+nit caps per directory, A-5) on 2026-11-20. The steps below are what was
+still missing.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Base merged into the PR since the last review → full scope ([S-1](03-review-pipeline.md#s-1--intake)) | A merge of the base branch gives a full review with the reason recorded; the author's own commits still give an incremental one |
+| 2 | No repeats of this bot's own earlier findings ([S-6](03-review-pipeline.md#s-6--reconcile), I-2 #9) | A finding raised again with another fingerprint, the same tag, on the lines of the bot's earlier thread (open, answered or resolved) is a duplicate before verification, so no verifier step is spent on it; one of another tag, or on an outdated thread's old lines, is reviewed as before |
+| 3 | Where an unverified Important finding goes, as an option ([Q-8](#decided-2026-11-15)) | `post` (as now) or `summary`; set in `settings.json`, by flag and by an eval variant; with `summary` the finding is listed in the summary, opens no thread, and the record says so |
+| 4 | The verifier's effect in the eval ([E-3](05-evaluation.md#e-3--metrics)) | Per variant: findings refuted inside the bot, how many of them would have hit an expected issue, and published findings labelled `wrong` |
+
+Steps 1 to 4 implemented 2026-12-01 (branch `claude/r4-precision-10223f`),
+tested with fakes and the scripted model only. Step 1: a re-review is
+incremental only when every change since the last reviewed head is a
+change of the PR's own diff, else full with the reason in the summary and
+the record ([S-1](03-review-pipeline.md#s-1--intake), Q-41). Step 2: a
+finding raised again on the lines of the bot's own earlier thread, same
+tag, is a duplicate before verification
+([S-6](03-review-pipeline.md#s-6--reconcile), Q-42). Step 3:
+`unverified: post | summary` in `settings.json`, by flag and per eval
+variant ([S-5](03-review-pipeline.md#s-5--verify), Q-43); Q-8 stays open
+until an eval compares them. Step 4: the eval reports what the verifier
+refuted, what it lost, and the labelled-`wrong` share
+([E-3](05-evaluation.md#e-3--metrics)). Left as built, recorded as Q-44:
+a "Still open" reply and a model re-check on every round while a thread
+stays open. Not built: replaying later rounds in the eval (Q-31), so
+incremental re-review and rounds-to-pass are measured online only.
+
 Exit: `wrong` share lower than the R-3 baseline with no known-bad case
 lost; rounds-to-pass not higher.
+
+Status 2026-12-01: the exit is not met and cannot be checked yet. It
+compares against R-3's baseline, which does not exist: there is no real
+corpus and no replay with a real model (R-3's status). `wrong` share and
+rounds-to-pass are production numbers from the harvest and the report,
+so they also need the bot running on real PRs after this change. Once a
+corpus exists, an eval with the verifier off and on, and with
+`unverified` `post` and `summary`, gives the offline half and settles
+Q-8.
 
 ## R-5 — Learning
 
@@ -398,7 +441,7 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-5 | Languages | Go first (first two repositories); TypeScript, Java, Python later |
 | Q-6 | Model provider | OpenRouter to start ([C-6](06-ci-and-security.md#c-6--model-provider)) |
 | Q-7 | Who approves learn-job PRs | Code owners of the changed file |
-| Q-8 | Posting `unverified` findings | Decide from R-4 eval data |
+| Q-8 | Posting `unverified` findings | Decide from R-4 eval data. Both choices exist since R-4 step 3 (`post`, the default, or `summary`), so an eval can compare them ([S-5](03-review-pipeline.md#s-5--verify)) |
 | Q-9 | Resolving threads | The bot replies and resolves its own thread when it verifies the finding as fixed; it never resolves anything else ([S-7](03-review-pipeline.md#s-7--publish)) |
 | Q-10 | Authorization label | Configurable: the label name and whether it is removed on the contributor's next push or persists for the PR. Defaults: `ai-review/approved`, removed on each push |
 | Q-11 | Defining "caught" under model variance | Not encoded in the bot. Replay reports every run and a mechanical diff; judging and the accept/reject decision happen outside the bot ([E-0](05-evaluation.md#e-0--what-is-in-the-bot-and-what-is-not)) |
@@ -430,3 +473,20 @@ until the owner decides otherwise.
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
 | Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
 | Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? | Default until answered: recorded as an estimate in its own unit, never added to dollar totals as billed |
+| Q-28 | How close must a finding be to count? The eval's hit and production's missed finding use different rules | **As built:** an eval hit needs line overlap with the expected issue, no tolerance ([E-3](05-evaluation.md#e-3--metrics)); a human thread is not "missed" when a bot finding is on the same file within 3 lines, compared at the comment's original lines ([O-1](10-metrics.md#o-1--what-is-measured)) |
+| Q-29 | Does a partial eval run (deadline reached, a step not run) count? | **As built:** as failed: it hits nothing but counts in every denominator and in cost ([E-3](05-evaluation.md#e-3--metrics)) |
+| Q-30 | Does a Nit at an expected Important issue's place count as an Important hit? | **As built:** no; it counts for known-bad hit only ([E-3](05-evaluation.md#e-3--metrics)) |
+| Q-31 | Should a replay also cover later rounds (incremental scope, re-checks of earlier findings)? | **As built:** every replay is a first-round full review, with the bot's earlier comments hidden; rounds are measured online only ([E-4](05-evaluation.md#e-4--replay-harness)) |
+| Q-32 | Should the eval use the dependency source cache by default? | **As built:** off unless `--modcache` is given, so a replay does not depend on the machine; claims about library code then cannot be checked against the source ([E-4](05-evaluation.md#e-4--replay-harness)) |
+| Q-33 | Where does a case's knowledge come from: a recorded knowledge SHA, or the case's base tree? | **As built:** the base tree (D-7); a knowledge version under test is a directory in a variant, not a git ref ([E-2](05-evaluation.md#e-2--corpus)) |
+| Q-34 | Which week does a PR count in, and are open PRs in any week? | **As built:** the ISO week (Monday, UTC) of its merge or close; open PRs are in no week, only in an "open now" count ([Aggregates](10-metrics.md#aggregates)) |
+| Q-35 | Are rounds to pass and timings over merged PRs only? | **As built:** yes; closed-unmerged PRs are in every other number ([Aggregates](10-metrics.md#aggregates)) |
+| Q-36 | Whose `[wrong]` / `[intentional]` / `[not-worth-it]` replies count in the report's outcome shares? | **As built:** everyone's, the PR author's and bots' included, over findings with an outcome; L-8's maintainer-only rule applies to the learn job only ([Aggregates](10-metrics.md#aggregates)) |
+| Q-37 | What says a thread "led to a change"? | **As built:** GitHub's `isOutdated`, so any edit of the commented lines counts, also one unrelated to the comment ([O-1](10-metrics.md#o-1--what-is-measured), [L-2](04-learning-loop.md#l-2--signals)) |
+| Q-38 | Is a run that only replied to threads a round? | **As built:** it counts as a run that published but not as a round ([O-1](10-metrics.md#o-1--what-is-measured)) |
+| Q-39 | When did the author push next, with no push event in GitHub's timeline? | **As built:** the earliest of a force push, a commit dated after the bot's review (a date the author sets), and a run record of a newer head: an estimate ([O-1](10-metrics.md#per-pr-timings)) |
+| Q-40 | Does "nothing to fix" ignore Pre-existing findings? | **As built:** yes, they are not the PR's to fix ([Aggregates](10-metrics.md#aggregates)) |
+| Q-41 | How does a re-review notice that the base was merged in? | **As built:** from the diffs alone: any change since the last review that is not a change of the PR's own diff makes the round full. A revert to base content also does; a base change that only removes lines from a file the PR changes is missed. A merge-base comparison through the API would be exact but needs a call per platform ([S-1](03-review-pipeline.md#s-1--intake)) |
+| Q-42 | When is a new finding the bot's own earlier finding raised again ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** its anchor overlaps the current lines of one of the bot's earlier threads, whatever the thread's state, and the tag is the same (or the thread's tag cannot be read). Checked before verification, also against a thread the re-check then finds fixed. Category is not compared, since the marker does not carry it |
+| Q-43 | Who may choose where unverified findings go, and is "drop" a choice ([S-5](03-review-pipeline.md#s-5--verify))? | **As built:** the operator (`settings.json`, flag) and eval variants, not the base branch's YAML; choices `post` (default) and `summary`, no `drop`, since P-7 drops only on proof. A summary-only finding counts as `published` in the record, the metrics and the eval |
+| Q-44 | Should the bot reply "Still open" on every round while its finding stays open, and re-check it with a model each time ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** yes: each round with new commits re-checks every open thread without an outcome reply (one verifier step each, unless the same fingerprint is found again) and replies to each one still open, so a long PR gathers a reply per round. The summary lists them too |

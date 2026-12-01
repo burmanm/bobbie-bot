@@ -245,6 +245,58 @@ const input = {
   ],
 };
 
+test("from the record: refuted by the verifier, unverified and summary-only published findings (R-4 step 4)", () => {
+  const r = record();
+  const verdict = (v: "refuted" | "confirmed" | "inconclusive") => ({ verdict: v, reasoning: "read it", evidence: [] });
+  r.findings = [
+    finding({ fingerprint: FP("1"), status: "published", verdict: verdict("confirmed") }),
+    finding({ fingerprint: FP("2"), status: "published", statusReason: "verifier inconclusive: x", verdict: verdict("inconclusive"), postedIn: "summary" }),
+    finding({ fingerprint: FP("3"), status: "published", tag: "nit" }),
+    finding({ fingerprint: FP("4"), status: "refuted", statusReason: "refuted by verifier: x", verdict: verdict("refuted") }),
+    finding({ fingerprint: FP("5"), status: "refuted", statusReason: "evidence not found" }),
+  ];
+  const e = evalRunFromRecord({ variant: "v", caseId: "bad-1", run: 1, runId: "r", wallMs: 1 }, r);
+  assert.deepEqual(
+    e.published.map((x) => [x.fingerprint[0], x.unverified ?? false, x.summaryOnly ?? false]),
+    [
+      ["1", false, false],
+      ["2", true, true],
+      ["3", false, false],
+    ],
+    "only an Important finding can be unverified",
+  );
+  assert.deepEqual(e.refuted!.map((x) => x.fingerprint[0]), ["4"], "grounding's refutations are not the verifier's");
+});
+
+test("the verifier's effect per variant: refuted, lost to the verifier, unverified, summary only, labelled wrong (R-4 step 4)", () => {
+  const labelled: EvalCase = { ...bad, labels: [{ fingerprint: FP("w"), verdict: "wrong" }] };
+  const unverified = { ...f(FP("u"), "pkg/z.go", 1), unverified: true as const, summaryOnly: true as const };
+  const runs: EvalRun[] = [
+    // Run 1: nil-map hit; a refuted finding on doc, which nothing published hit: lost.
+    run("v", "bad-1", 1, [f(FP("1"), "pkg/a.go", 11), f(FP("w"), "pkg/q.go", 1)], { refuted: [f(FP("r"), "pkg/a.go", 30)] }),
+    // Run 2: the refuted finding is on nil-map, which a published one hit too: not lost.
+    run("v", "bad-1", 2, [f(FP("1"), "pkg/a.go", 11), unverified], { refuted: [f(FP("r2"), "pkg/a.go", 10)] }),
+    // A failed run counts nothing here.
+    run("v", "bad-1", 3, [], { status: "failed", refuted: [f(FP("r3"), "pkg/a.go", 30)] }),
+  ];
+  const report = buildEvalReport({
+    corpus: { name: "unit" },
+    toolVersion: "0.0.0",
+    cases: [{ case: labelled, repo: "o/r", number: 1 }],
+    runsPerCase: 3,
+    variants: [{ name: "v", scripted: false, runs }],
+  });
+  assert.deepEqual([...Value.Errors(EvalReport, report)].map((x) => x.message), []);
+  const m = report.variants[0]!.metrics;
+  assert.deepEqual(m.verifier, { refuted: 2, lostToVerifier: 1, unverified: 1, summaryOnly: 1 });
+  assert.deepEqual(m.labelledWrong, { hit: 1, of: 4, share: 0.25 });
+  assert.deepEqual(report.variants[0]!.cases[0]!.runs.map((x) => x.lostToVerifier), [["doc"], [], []]);
+  const md = renderEvalMarkdown(report);
+  assert.match(md, /## Verifier\n\n.*\n\n\| Variant \| Refuted \| Lost to the verifier \| Unverified \| Summary only \| Labelled wrong \|\n\| --- \|/);
+  assert.match(md, /\| `v` \| 2 \| 1 \| 1 \| 1 \| 25% \(1 of 4\) \|/);
+  assert.match(md, /\| 1 \(lost `doc`\) \|/);
+});
+
 test("E-3's four numbers per variant", () => {
   const r = buildEvalReport(input);
   assert.ok(Value.Check(EvalReport, r), [...Value.Errors(EvalReport, r)].map((e) => `${e.instancePath}: ${e.message}`).join("\n"));

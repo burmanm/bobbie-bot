@@ -35,6 +35,15 @@
  *   start to record; mean and nearest-rank p95. A run with a step that
  *   reported no usage (`stepsWithIncompleteUsage`) makes the spend a lower
  *   bound, and the count is shown.
+ * - **Verifier** (R-4 step 4): per variant over reviewed runs, findings
+ *   the verifier refuted (record status `refuted` with a `refuted`
+ *   verdict); issue-runs *lost to the verifier*, where a refuted finding
+ *   would have hit an expected issue that no published finding hit in that
+ *   run; published Important findings the verifier did not confirm
+ *   (`unverified`), and of the published those shown in the summary only
+ *   (Q-8). *Labelled wrong* is published findings labelled `wrong` over all
+ *   published findings, counted per run: the offline side of R-4's exit,
+ *   as good as the labels are.
  * - **Diff**: per expected issue, the hit counts in both variants: newly hit
  *   (0 → some), no longer hit (some → 0), and hit in fewer or more runs
  *   (by share of runs, when both hit). Findings are compared by
@@ -67,7 +76,16 @@ export const EVAL_RUN_STATUSES = ["reviewed", "skipped", "failed"] as const;
 export type EvalRunStatus = (typeof EVAL_RUN_STATUSES)[number];
 
 export const EvalFinding = Type.Object(
-  { fingerprint: Fingerprint, tag: Tag, title: Type.String(), locations: Type.Array(Location) },
+  {
+    fingerprint: Fingerprint,
+    tag: Tag,
+    title: Type.String(),
+    locations: Type.Array(Location),
+    /** An Important finding the verifier did not confirm. */
+    unverified: Type.Optional(Type.Literal(true)),
+    /** Shown in the summary only, with no thread (Q-8). */
+    summaryOnly: Type.Optional(Type.Literal(true)),
+  },
   { additionalProperties: false },
 );
 export type EvalFinding = Static<typeof EvalFinding>;
@@ -84,6 +102,8 @@ export const EvalRun = Type.Object(
     /** The check-run summary line, or why there is no record. */
     detail: Type.Optional(Type.String()),
     published: Type.Array(EvalFinding),
+    /** Findings the verifier refuted (S-5); absent in runs read before R-4 step 4. */
+    refuted: Type.Optional(Type.Array(EvalFinding)),
     costUsd: Num,
     /** False when a step reported no usage: the spend is a lower bound. */
     costComplete: Type.Boolean(),
@@ -111,15 +131,27 @@ export function evalRunFromRecord(
   const r = record.run.result;
   const status: EvalRunStatus =
     error !== undefined ? "failed" : r.checkConclusion === "skipped" ? "skipped" : r.checkConclusion === "success" && r.partial === undefined && r.deadlineReached !== true ? "reviewed" : "failed";
+  const brief = (f: RunRecord["findings"][number]): EvalFinding => ({
+    fingerprint: f.fingerprint,
+    tag: f.tag,
+    title: f.title,
+    locations: f.locations.map((l) => ({ path: l.path, startLine: l.startLine, endLine: l.endLine })),
+  });
   const published = record.findings
     .filter((f) => f.status === "published")
-    .map((f) => ({ fingerprint: f.fingerprint, tag: f.tag, title: f.title, locations: f.locations.map((l) => ({ path: l.path, startLine: l.startLine, endLine: l.endLine })) }));
+    .map((f): EvalFinding => ({
+      ...brief(f),
+      ...(f.tag === "important" && f.verdict?.verdict !== "confirmed" ? { unverified: true as const } : {}),
+      ...(f.postedIn === "summary" ? { summaryOnly: true as const } : {}),
+    }));
+  const refuted = record.findings.filter((f) => f.status === "refuted" && f.verdict?.verdict === "refuted").map(brief);
   const detail = oneLine([error, r.partial, r.summary].filter((s): s is string => s !== undefined && s !== "").join("; "));
   return {
     ...base,
     status,
     ...(detail === "" ? {} : { detail }),
     published,
+    refuted,
     costUsd: record.metrics.costUsd,
     costComplete: record.metrics.stepsWithIncompleteUsage === 0,
     servedModels: [...new Set(record.run.steps.flatMap((s) => s.servedModels))].sort(),
@@ -156,6 +188,8 @@ export interface RunScore {
   /** Expected issue id → hit by an Important finding. */
   importantHits: Set<string>;
   cleanFindings: EvalFinding[];
+  /** Expected issue ids that a refuted finding would have hit and no published finding hit. */
+  lostToVerifier: string[];
 }
 
 export function scoreRun(c: EvalCase, run: EvalRun): RunScore {
@@ -167,7 +201,10 @@ export function scoreRun(c: EvalCase, run: EvalRun): RunScore {
     hits.set(e.id, [...new Set(by.map((f) => f.fingerprint))]);
     if (by.some((f) => f.tag === "important")) importantHits.add(e.id);
   }
-  return { hits, importantHits, cleanFindings: reviewed ? run.published.filter((f) => isCleanFinding(c, f)) : [] };
+  const lostToVerifier = reviewed
+    ? (c.expected ?? []).filter((e) => hits.get(e.id)!.length === 0 && (run.refuted ?? []).some((f) => findingHits(c, f, e))).map((e) => e.id)
+    : [];
+  return { hits, importantHits, cleanFindings: reviewed ? run.published.filter((f) => isCleanFinding(c, f)) : [], lostToVerifier };
 }
 
 // ---- report schema -------------------------------------------------------------
@@ -194,6 +231,21 @@ export const EvalMetrics = Type.Object(
       },
       { additionalProperties: false },
     ),
+    /** R-4 step 4: what the verifier did, over reviewed runs. */
+    verifier: Type.Object(
+      {
+        refuted: Count,
+        /** Issue-runs a refuted finding would have hit and no published finding hit. */
+        lostToVerifier: Count,
+        /** Published Important findings the verifier did not confirm. */
+        unverified: Count,
+        /** Published findings shown in the summary only (Q-8). */
+        summaryOnly: Count,
+      },
+      { additionalProperties: false },
+    ),
+    /** Published findings labelled `wrong` over published findings, per run. */
+    labelledWrong: Ratio,
     cost: Type.Object(
       {
         spendUsd: MeanP95,
@@ -262,6 +314,13 @@ export const CaseResult = Type.Object(
           /** Expected issue ids hit in this run. */
           hits: Type.Array(Type.String()),
           cleanAlarms: Count,
+          refuted: Count,
+          /** Expected issue ids lost to the verifier in this run. */
+          lostToVerifier: Type.Array(Type.String()),
+          unverified: Count,
+          summaryOnly: Count,
+          /** Published findings labelled `wrong`. */
+          labelledWrong: Count,
           costUsd: Num,
           costComplete: Type.Boolean(),
           wallMs: Count,
@@ -452,6 +511,11 @@ function caseResult(input: EvalCaseInput, runs: readonly EvalRun[]): { result: C
         important: r.published.filter((f) => f.tag === "important").length,
         hits: [...s.hits].filter(([, by]) => by.length > 0).map(([id]) => id),
         cleanAlarms: s.cleanFindings.length,
+        refuted: r.status === "reviewed" ? (r.refuted ?? []).length : 0,
+        lostToVerifier: s.lostToVerifier,
+        unverified: r.published.filter((f) => f.unverified === true).length,
+        summaryOnly: r.published.filter((f) => f.summaryOnly === true).length,
+        labelledWrong: r.status === "reviewed" ? r.published.filter((f) => labelsOf(c, f.fingerprint).some((l) => l.verdict === "wrong")).length : 0,
         costUsd: r.costUsd,
         costComplete: r.costComplete,
         wallMs: r.wallMs,
@@ -465,6 +529,7 @@ function caseResult(input: EvalCaseInput, runs: readonly EvalRun[]): { result: C
 
 export function variantMetrics(cases: readonly CaseResult[], runsPerCase: number): EvalMetrics {
   const runs = cases.flatMap((c) => c.runs);
+  const reviewed = runs.filter((r) => r.status === "reviewed");
   const bad = cases.filter((c) => c.kind === "known-bad");
   const clean = cases.filter((c) => c.kind === "known-clean");
   const badRuns = bad.flatMap((c) => c.runs);
@@ -488,12 +553,26 @@ export function variantMetrics(cases: readonly CaseResult[], runsPerCase: number
       cases: clean.filter((c) => c.runs.some((r) => r.cleanAlarms > 0)).length,
       of: clean.length,
     },
+    verifier: {
+      refuted: sum(reviewed, (r) => r.refuted),
+      lostToVerifier: sum(reviewed, (r) => r.lostToVerifier.length),
+      unverified: sum(reviewed, (r) => r.unverified),
+      summaryOnly: sum(reviewed, (r) => r.summaryOnly),
+    },
+    labelledWrong: ratio(
+      sum(reviewed, (r) => r.labelledWrong),
+      sum(reviewed, (r) => r.published),
+    ),
     cost: {
       spendUsd: meanP95(runs.map((r) => r.costUsd)),
       wallMs: meanP95(runs.map((r) => r.wallMs)),
       incompleteRuns: runs.filter((r) => !r.costComplete).length,
     },
   };
+}
+
+function sum<T>(items: readonly T[], f: (t: T) => number): number {
+  return items.reduce((n, t) => n + f(t), 0);
 }
 
 const reviewedRuns = (c: CaseResult) => c.runs.filter((r) => r.status === "reviewed").length;
@@ -706,6 +785,21 @@ export function renderEvalMarkdown(r: EvalReport): string {
     if (extra.length > 0) out.push(`${untrustedCell(v.name)}: ${extra.join(" ")}`, "");
   }
 
+  out.push(
+    "## Verifier",
+    "",
+    "Over reviewed runs. Lost to the verifier: an expected issue that a refuted finding would have hit and no published finding hit, per run. " +
+      "Unverified: published Important findings the verifier did not confirm; summary only: shown in the summary with no thread (Q-8). " +
+      "Labelled wrong: published findings whose fingerprint the case labels `wrong`, over all published findings.",
+    "",
+    ...markdownTable(
+      ["Variant", "Refuted", "Lost to the verifier", "Unverified", "Summary only", "Labelled wrong"],
+      r.variants.map((v) => {
+        const m = v.metrics;
+        return [untrustedCell(v.name), String(m.verifier.refuted), String(m.verifier.lostToVerifier), String(m.verifier.unverified), String(m.verifier.summaryOnly), pct(m.labelledWrong)];
+      }),
+    ),
+  );
   const expectedRows: string[][] = [];
   for (const [i, kase] of r.variants[0]!.cases.entries()) {
     for (const e of kase.expected) {
@@ -766,7 +860,7 @@ export function renderEvalMarkdown(r: EvalReport): string {
   out.push("## Runs", "");
   out.push(
     ...markdownTable(
-      ["Variant", "Case", "Run", "Status", "Published", "Important", "Hit", "Spend", "Wall", "Detail"],
+      ["Variant", "Case", "Run", "Status", "Published", "Important", "Hit", "Refuted", "Spend", "Wall", "Detail"],
       r.variants.flatMap((v) =>
         v.cases.flatMap((kase) =>
           kase.runs.map((run) => [
@@ -777,6 +871,7 @@ export function renderEvalMarkdown(r: EvalReport): string {
             String(run.published),
             String(run.important),
             kase.kind === "known-clean" ? DASH : runsOf(run.hits.length, kase.expected.length),
+            run.lostToVerifier.length === 0 ? String(run.refuted) : `${run.refuted} (lost ${run.lostToVerifier.map(untrustedCell).join(", ")})`,
             formatUsd(run.costUsd, !run.costComplete),
             formatMs(run.wallMs),
             run.detail === undefined ? DASH : untrustedCell(run.detail),

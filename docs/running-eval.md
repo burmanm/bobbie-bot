@@ -70,6 +70,7 @@ the variants file.
 | `knowledge` | `--knowledge-dir`, `--guidelines` | Per repository: `dir` with `AGENTS.md`, `REVIEW.md`, `.review/`, and `guidelines` files. Other repositories keep their base tree's knowledge |
 | `maxCostUsd` | `--max-cost` | Per run |
 | `runTimeout` | `--run-timeout` | Per run, for example `20m` |
+| `unverified` | `--unverified` | `post` (default) or `summary`: where an Important finding the verifier could neither confirm nor refute goes (Q-8) |
 | `scripts` | `--script` | A directory of scripted-model scripts, `<case id>.json`. Harness tests only |
 
 A **model change** is two variants that differ only in `models`. A
@@ -128,12 +129,20 @@ eval.md                           the same as Markdown, also printed on stdout
   spend and wall time (mean / p95 per run), and failed or skipped runs. A
   run that failed or was skipped hits nothing. `≥` marks spend that is a
   lower bound because a step (an ACP agent, for example) reported no usage.
+- **Verifier**, per variant over reviewed runs: findings the verifier
+  refuted; expected issues *lost to the verifier* (a refuted finding would
+  have hit one that no published finding hit, per run); published
+  Important findings it did not confirm; those shown in the summary only
+  (`unverified: summary`); and the share of published findings labelled
+  `wrong` in the corpus. A variant without a `verifier` model next to one
+  with it shows what verification costs and saves.
 - **Expected issues**: "k of N" runs per variant for each.
 - Per candidate, against the baseline: **no longer hit**, **new findings
   on known-clean** (the two lists E-5 asks the reviewer to judge), newly
   hit, hit in fewer or more runs, gone from known-clean, and every
   published finding that appeared, disappeared or moved, by fingerprint.
-- **Findings on known-clean cases** and every **run**, with its status.
+- **Findings on known-clean cases** and every **run**, with its status
+  and how many findings the verifier refuted in it.
 
 All text from the model, the PRs and the corpus is shown inert, so the
 Markdown can be pasted into a PR or an issue (H-51). To judge a finding,
