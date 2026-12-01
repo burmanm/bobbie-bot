@@ -135,6 +135,16 @@ choice:
   and nearest-rank p95. A run with a step that reported no usage makes the
   spend a lower bound (`≥`), and the count is shown.
 - The report shows every run, and "k of N" per expected issue per variant.
+- *Verifier* (R-4 step 4), over reviewed runs: findings the verifier
+  refuted (grounding's refutations are not counted); issue-runs *lost to
+  the verifier*, where a refuted finding would have hit an expected issue
+  that no published finding hit in that run; published Important findings
+  the verifier did not confirm, and published findings shown in the
+  summary only (Q-8). *Labelled wrong* is published findings whose
+  fingerprint the case labels `wrong`, over all published findings, per
+  run: the offline side of R-4's exit ("`wrong` share lower, no known-bad
+  case lost"), as complete as the labels are. A summary-only finding still
+  counts as published in every other number ([Q-43](07-roadmap.md#open)).
 
 Online, from harvest ([L-2](04-learning-loop.md#l-2--signals)) — these are
 RP §2's "automated finding outcomes" and Phase 5 exit criteria:
