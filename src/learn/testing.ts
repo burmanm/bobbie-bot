@@ -81,6 +81,22 @@ export interface FakeThread {
   resolvedBy?: string;
   comments: FakeThreadComment[];
   up?: number;
+  path?: string;
+  originalLine?: number;
+  originalStartLine?: number;
+  subjectType?: "LINE" | "FILE";
+}
+
+/** A PR as the fake serves it; the timeline nodes are GraphQL `timelineItems` nodes, as GitHub sends them. */
+export interface FakePull {
+  state: "open" | "closed";
+  author: string;
+  merged?: boolean;
+  isDraft?: boolean;
+  createdAt?: string;
+  mergedAt?: string;
+  closedAt?: string;
+  timeline?: Array<Record<string, unknown>>;
 }
 
 export interface Seen {
@@ -117,7 +133,9 @@ export class FakeHarvestGitHub {
   }
   artifacts: FakeArtifact[] = [];
   runs = new Map<number, FakeRun>();
-  pulls = new Map<number, { state: "open" | "closed"; author: string }>();
+  pulls = new Map<number, FakePull>();
+  /** Timeline nodes per GraphQL page (for paging tests). */
+  timelinePageSize = 100;
   threads = new Map<number, FakeThread[]>();
   seen: Seen[] = [];
   /** Artifact ids whose download fails with a 500. */
@@ -164,8 +182,32 @@ export class FakeHarvestGitHub {
       return pr ? json({ number: n, state: pr.state, user: { login: pr.author } }) : new Response("{}", { status: 404 });
     }
     if (p === "/graphql" && method === "POST") {
-      const body = JSON.parse(String(init.body)) as { variables: { owner: string; name: string; number: number } };
+      const body = JSON.parse(String(init.body)) as { query: string; variables: { owner: string; name: string; number: number; after: string | null } };
       if (`${body.variables.owner}/${body.variables.name}` !== this.repo) return json({ data: { repository: null }, errors: [{ type: "NOT_FOUND", message: "no such repository" }] });
+      if (body.query.includes("timelineItems")) {
+        const pr = this.pulls.get(body.variables.number);
+        if (pr === undefined) return json({ data: { repository: { pullRequest: null } }, errors: [{ type: "NOT_FOUND", message: "no such PR" }] });
+        const all = pr.timeline ?? [];
+        const from = Number(body.variables.after ?? "0");
+        const slice = all.slice(from, from + this.timelinePageSize);
+        const more = from + this.timelinePageSize < all.length;
+        return json({
+          data: {
+            repository: {
+              pullRequest: {
+                number: body.variables.number,
+                state: pr.merged ? "MERGED" : pr.state === "open" ? "OPEN" : "CLOSED",
+                isDraft: pr.isDraft === true,
+                createdAt: pr.createdAt ?? "2026-11-20T09:00:00Z",
+                mergedAt: pr.mergedAt ?? null,
+                closedAt: pr.closedAt ?? null,
+                author: { login: pr.author, __typename: "User" },
+                timelineItems: { pageInfo: { hasNextPage: more, endCursor: more ? String(from + this.timelinePageSize) : null }, nodes: slice },
+              },
+            },
+          },
+        });
+      }
       const ts = this.threads.get(body.variables.number) ?? [];
       return json({
         data: {
@@ -176,6 +218,12 @@ export class FakeHarvestGitHub {
                 nodes: ts.map((t) => ({
                   isResolved: t.resolved === true,
                   isOutdated: t.outdated === true,
+                  path: t.path ?? null,
+                  subjectType: t.subjectType ?? "LINE",
+                  line: t.outdated ? null : (t.originalLine ?? null),
+                  startLine: null,
+                  originalLine: t.originalLine ?? null,
+                  originalStartLine: t.originalStartLine ?? null,
                   resolvedBy: t.resolvedBy ? { login: t.resolvedBy, __typename: "User" } : null,
                   comments: {
                     nodes: t.comments.map((c, i) => ({

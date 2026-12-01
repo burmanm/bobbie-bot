@@ -132,6 +132,12 @@ export interface ReviewThread {
   comments: ThreadComment[];
   /** Reactions on the root. */
   reactions?: { up: number; down: number };
+  /**
+   * The file and lines the root comment is on, at the commit it was written
+   * on (GitHub's original lines); no lines for a comment on the whole file.
+   * Used for missed findings (O-1).
+   */
+  location?: { path: string; startLine?: number; endLine?: number };
 }
 
 export interface OutcomeInput {

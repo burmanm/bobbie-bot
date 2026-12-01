@@ -403,6 +403,10 @@ case "$cmd" in
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] || fail "since must be an ISO time in UTC, e.g. 2026-11-01T00:00:00Z"
       args+=(--since "$RB_SINCE")
     fi
+    if [[ -n "${RB_HUMAN_LABEL:-}" ]]; then
+      [[ ${#RB_HUMAN_LABEL} -le 50 && "$RB_HUMAN_LABEL" != *[[:cntrl:]]* && "$RB_HUMAN_LABEL" =~ ^[^[:space:]] ]] || fail "invalid human-label: $RB_HUMAN_LABEL"
+      args+=(--human-label "$RB_HUMAN_LABEL")
+    fi
     if [[ -n "${RB_PR:-}" ]]; then
       [[ ${#repos[@]} -eq 1 ]] || fail "pr needs exactly one repository"
       need_pr "$RB_PR"; args+=(--pr "$RB_PR")

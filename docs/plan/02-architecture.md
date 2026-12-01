@@ -204,8 +204,9 @@ Store implementations behind one interface:
 As built (R-3 steps 1–2): the reports repository holds, per reviewed
 repository and reviewer, `runs/pr-<N>/<run id>-<hash>.json` (content-
 addressed, so a re-run attempt that shares a run ID is kept and a repeated
-harvest writes nothing), `outcomes/pr-<N>.json` (rewritten while the PR
-changes), and `harvest.json` (the artifact cursor and the PRs still open).
+harvest writes nothing), `outcomes/pr-<N>.json` and `metrics/pr-<N>.json`
+(rewritten while the PR changes; O-1), and `harvest.json` (the artifact
+cursor and the PRs still open).
 The harvest takes an artifact only from the review workflow file on an
 event that runs the base branch's copy of it (H-77).
 

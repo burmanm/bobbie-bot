@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readdir, readFile, rm, stat, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gateRunRecord, prOutcomes, type RunRecord, type SavedScripts } from "../core/index.ts";
+import { gateRunRecord, prMetrics, prOutcomes, type RunRecord, type SavedScripts } from "../core/index.ts";
 import { DirectoryStore, StoreError } from "./index.ts";
 
 function record(over: { repo?: string; pr?: number; runId?: string; startedAt?: string; summary?: string } = {}): RunRecord {
@@ -129,6 +129,29 @@ test("outcomes: replaced per PR, unchanged content writes nothing whatever gener
     await s.putOutcomes({ ...o, prNumber: 12 });
     assert.deepEqual(await s.listOutcomePrs("o/r"), [3, 12]);
     assert.equal(await s.getOutcomes("o/r", 4), undefined);
+  });
+});
+
+test("PR metrics: replaced per PR, unchanged content writes nothing whatever generatedAt says, invalid refused", async () => {
+  await withStore(async (s, root) => {
+    const m = prMetrics({
+      repo: "o/r",
+      prNumber: 3,
+      toolVersion: "0.0.0",
+      generatedAt: "2026-11-20T10:00:00Z",
+      records: [record({ repo: "o/r", pr: 3 })],
+      outcomes: [],
+      threads: [],
+      timeline: { author: "a", state: "open", createdAt: "2026-11-20T09:00:00Z", isDraft: false, events: [] },
+    });
+    assert.equal((await s.putPrMetrics(m)).changed, true);
+    assert.equal((await s.putPrMetrics({ ...m, generatedAt: "2026-11-21T10:00:00Z" })).changed, false);
+    assert.deepEqual(await s.getPrMetrics("o/r", 3), m);
+    assert.equal((await s.putPrMetrics({ ...m, rounds: 1 })).changed, true);
+    await s.putPrMetrics({ ...m, prNumber: 12 });
+    assert.deepEqual(await s.listPrMetricsPrs("o/r"), [3, 12]);
+    assert.ok((await tree(root)).includes("o/r/main/metrics/pr-3.json"));
+    await assert.rejects(s.putPrMetrics({ ...m, rounds: -1 }), StoreError);
   });
 });
 

@@ -213,6 +213,9 @@ test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-wri
   const many = await run(s, { RB_COMMAND: "harvest", RB_STORE_DIR: "review-bot", RB_REPOS: "o/a  o/b\nother/c\n" });
   assert.equal(many.code, 0, many.stderr);
   assert.deepEqual(flagValues(many.calls.at(-1)!, "--repo"), ["o/a", "o/b", "other/c"]);
+  const labelled = await run(s, { RB_COMMAND: "harvest", RB_STORE_DIR: "review-bot", RB_HUMAN_LABEL: "needs review" });
+  assert.equal(labelled.code, 0, labelled.stderr);
+  assert.deepEqual(flagValues(labelled.calls.at(-1)!, "--human-label"), ["needs review"]);
   for (const bad of [
     { RB_STORE_DIR: "" },
     { RB_STORE_DIR: "/abs" },
@@ -222,6 +225,9 @@ test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-wri
     { RB_STORE_DIR: "s", RB_PR: "x" },
     { RB_STORE_DIR: "s", RB_REPOS: "o/a ../b" },
     { RB_STORE_DIR: "s", RB_REPOS: "o/a o/b", RB_PR: "7" },
+    { RB_STORE_DIR: "s", RB_HUMAN_LABEL: " leading" },
+    { RB_STORE_DIR: "s", RB_HUMAN_LABEL: "x".repeat(51) },
+    { RB_STORE_DIR: "s", RB_HUMAN_LABEL: "a\u0007b" },
   ]) {
     assert.equal((await run(s, { RB_COMMAND: "harvest", ...bad })).code, 2, JSON.stringify(bad));
   }

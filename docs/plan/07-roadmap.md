@@ -124,7 +124,12 @@ In order, each step one change that passes typecheck and tests:
 
 Steps 1 and 2 implemented 2026-12-01 (branch `r3-measurement`); the
 harvest has not run against GitHub yet. Harvesting several repositories,
-from the reports repository or a workstation, added the same day.
+from the reports repository or a workstation, added the same day. Step 3
+implemented 2026-12-01: the per-PR metrics record, with the PR timeline
+read by the harvest; the definitions it chose are in
+[10-metrics.md](10-metrics.md#o-1--what-is-measured) ("As built"). Left for
+later: per-run runner queue time from the Actions jobs API, and escaped bugs
+from `Follow-up to: #N`.
 
 Step 6 exists because an ACP agent reports usage only if it sends it over
 ACP (`usage` on the prompt response, `usage_update` for cost). Without it

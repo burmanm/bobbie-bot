@@ -47,6 +47,31 @@ reading GitHub after the fact.
 the verifier and grounding; *rejected by people* (per PR) measures noise
 that got through.
 
+As built (R-3 step 3, `src/core/pr-metrics.ts`): the harvest writes
+`metrics/pr-<N>.json` per PR, next to its outcomes, in the shared report
+envelope (`kind: "pr-metrics"`). Where the table leaves a choice:
+
+- *Runs that published*: the run posted anything (review, inline comment,
+  reply). Runs in total are split into published, skipped (check
+  `skipped`, gate records included), failed (`neutral`, nothing posted)
+  and quiet (`success`, nothing posted).
+- *Rounds*: the bot's reviews on the PR's timeline that a run record lists;
+  a run that only replied is not a round.
+- *Cost*: steps with incomplete usage (an ACP agent that reports none, a
+  timed-out call) add 0, so the record keeps their count and
+  `complete: false`; the sum is then a lower bound, and `billed` is false.
+- *Human comments*: threads whose root is not by a Bot; "led to a change"
+  is GitHub's `isOutdated`, the same signal as a finding's `fixed`.
+- *Missed findings*: a changed human thread with no finding the bot
+  published on the same file within 3 lines (a file-level comment: in the
+  file). The human comment's original lines are compared with the
+  finding's lines at the head the bot reviewed, so a large edit between
+  the two can shift them. A miss where the bot had proposed a finding and
+  dropped it (verifier, grounding, cap) is marked `droppedNearby`. Escaped
+  bugs from `Follow-up to: #N` are not read yet.
+- The record also lists the runs' served models and method-skill hashes,
+  for the aggregates' breakdown. No login is stored (O-4).
+
 ### Per PR, timings
 
 Built from the PR's timeline. The **human-approval request** is the moment
@@ -67,6 +92,18 @@ configurable because the review process owns it
 
 A PR that is closed without merging keeps its timings up to the close and
 is reported separately. Time a PR spends as draft is excluded.
+
+As built: the timeline is read with the threads (GraphQL `timelineItems`).
+*Ready* is the creation time, or the first ready-for-review of a PR opened
+as draft. The human-approval request is the first `review/human` label
+(`--human-label`, `REVIEW_BOT_HUMAN_LABEL`), else the first review request
+to a user or team. GitHub has no push event outside force pushes, so the
+author's next push is the earliest of a force push, a commit dated after the
+bot's review (the author sets that date), and a run record of another head
+first seen after it: an estimate. *Went back to the author* counts reviews
+by people other than the author that request changes after the request.
+Human review time is set only for a merged PR. Per-run runner queue time
+(Actions jobs API) is not read yet.
 
 ### Aggregates
 

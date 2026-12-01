@@ -17,13 +17,17 @@
  * refused. Inside an accepted archive, a record must name this repository
  * and, in a review job's archive, the PR the artifact name gives.
  *
+ * Per PR it stores the finding outcomes (L-2) and the metrics record (O-1,
+ * R-3 step 3), computed from the run records, the review threads and the
+ * PR's timeline.
+ *
  * Progress. The next harvest lists artifacts from the newest one harvested
  * (`artifactsSince`, inclusive; storing is idempotent). An artifact that
  * could not be read holds the cursor at its time, so it is tried again.
  * PRs open at the last read stay in `openPrs` and are read again.
  */
 import { Value } from "typebox/value";
-import { BOT_VERSION, deriveOutcomes, prOutcomes, type ReviewThread, RunRecord, SavedScripts } from "../core/index.ts";
+import { BOT_VERSION, deriveOutcomes, prMetrics, prOutcomes, type PullTimeline, type ReviewThread, RunRecord, SavedScripts } from "../core/index.ts";
 import { HARVEST_STATE_SCHEMA_VERSION, type HarvestState, type Store } from "../store/index.ts";
 import { readZip } from "./zip.ts";
 
@@ -48,6 +52,8 @@ export interface PullInfo {
   state: "open" | "closed";
   /** Login of the PR's author. */
   author: string;
+  /** For the metrics record (O-1): state with merged, draft history, labels, review requests, reviews, pushes. */
+  timeline: PullTimeline;
 }
 
 /** What the harvest reads from the code host. */
@@ -56,8 +62,9 @@ export interface HarvestSource {
   listArtifacts(since?: string): Promise<ArtifactInfo[]>;
   getWorkflowRun(id: number): Promise<WorkflowRunInfo>;
   downloadArtifact(id: number, maxBytes: number): Promise<Buffer>;
+  /** The PR and its timeline. */
   getPull(n: number): Promise<PullInfo>;
-  /** Every review thread of the PR, root first in each. */
+  /** Every review thread of the PR, root first in each, with the root's location. */
   listReviewThreads(n: number): Promise<ReviewThread[]>;
 }
 
@@ -80,6 +87,8 @@ export interface HarvestOptions {
   since?: string;
   /** Read these PRs' outcomes as well. */
   prs?: number[];
+  /** Q-18: the label that hands a PR to people (default `review/human`). */
+  humanLabel?: string;
   now?: () => Date;
   log?: (line: string) => void;
 }
@@ -87,6 +96,7 @@ export interface HarvestOptions {
 export interface HarvestReport {
   artifacts: { listed: number; harvested: number; refused: Array<{ name: string; reason: string }> };
   records: { read: number; stored: number };
+  /** `changed`: the PR's outcomes or metrics record changed in the store. */
   prs: Array<{ number: number; state: "open" | "closed"; published: number; changed: boolean }>;
   /** Failures that leave work for the next harvest. */
   errors: string[];
@@ -216,7 +226,7 @@ export async function harvest(o: HarvestOptions): Promise<HarvestReport> {
   const nextSince = held ?? cursor;
   if (nextSince !== undefined) report.state.artifactsSince = nextSince;
 
-  // 2. Outcomes of the PRs touched now, open last time, or asked for.
+  // 2. Outcomes and metrics of the PRs touched now, open last time, or asked for.
   const prs = [...new Set([...touched, ...(prior?.openPrs ?? []), ...(o.prs ?? [])])].sort((a, b) => a - b);
   const open = new Set<number>();
   for (const n of prs) {
@@ -230,8 +240,21 @@ export async function harvest(o: HarvestOptions): Promise<HarvestReport> {
       if (pull.state === "open") open.add(n);
       const threads = await o.source.listReviewThreads(n);
       const findings = deriveOutcomes({ botId, prAuthor: pull.author, records, threads });
-      const put = await o.store.putOutcomes(prOutcomes({ repo: o.repo, prNumber: n, toolVersion: BOT_VERSION, generatedAt: now().toISOString(), findings }));
-      report.prs.push({ number: n, state: pull.state, published: findings.length, changed: put.changed });
+      const generatedAt = now().toISOString();
+      const put = await o.store.putOutcomes(prOutcomes({ repo: o.repo, prNumber: n, toolVersion: BOT_VERSION, generatedAt, findings }));
+      const metrics = prMetrics({
+        repo: o.repo,
+        prNumber: n,
+        toolVersion: BOT_VERSION,
+        generatedAt,
+        records,
+        outcomes: findings,
+        threads,
+        timeline: pull.timeline,
+        ...(o.humanLabel !== undefined ? { humanLabel: o.humanLabel } : {}),
+      });
+      const putMetrics = await o.store.putPrMetrics(metrics);
+      report.prs.push({ number: n, state: pull.state, published: findings.length, changed: put.changed || putMetrics.changed });
     } catch (e) {
       report.errors.push(`PR ${n}: ${message(e)}`);
       open.add(n); // read again next time

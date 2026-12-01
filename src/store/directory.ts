@@ -5,6 +5,7 @@
  *   <root>/<owner>/<repo>/<name>/runs/pr-<N>/<runId>-<hash>.json
  *   <root>/<owner>/<repo>/<name>/runs/pr-<N>/<runId>-<hash>.scripts.json
  *   <root>/<owner>/<repo>/<name>/outcomes/pr-<N>.json
+ *   <root>/<owner>/<repo>/<name>/metrics/pr-<N>.json
  *   <root>/<owner>/<repo>/<name>/harvest.json
  *
  * `<name>` is the reviewer's, as in its check run `ai-review/<name>`.
@@ -22,7 +23,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
+import { PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
 import { HarvestState, type PutResult, type Store, StoreError } from "./types.ts";
 
 /** A reviewer name, as action/run.sh accepts it. */
@@ -167,6 +168,37 @@ export class DirectoryStore implements Store {
 
   async listOutcomePrs(repo: string): Promise<number[]> {
     const files = await listDir(join(this.repoDir(repo), "outcomes"));
+    return files
+      .map((f) => PR_FILE_RE.exec(f)?.[1])
+      .filter((n): n is string => n !== undefined)
+      .map(Number)
+      .sort((a, b) => a - b);
+  }
+
+  private metricsPath(repo: string, prNumber: number): string {
+    return join(this.repoDir(repo), "metrics", `${prDir(prNumber)}.json`);
+  }
+
+  async putPrMetrics(metrics: PrMetrics): Promise<PutResult> {
+    if (!Value.Check(PrMetrics, metrics)) throw new StoreError(`not valid PR metrics: ${errorsOf(PrMetrics, metrics)}`);
+    const path = this.metricsPath(metrics.repo, metrics.prNumber);
+    const existing = await this.getPrMetrics(metrics.repo, metrics.prNumber);
+    if (existing !== undefined && storedJson({ ...existing, generatedAt: "" }) === storedJson({ ...metrics, generatedAt: "" })) return { path, changed: false };
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeAtomic(path, storedJson(metrics));
+    return { path, changed: true };
+  }
+
+  async getPrMetrics(repo: string, prNumber: number): Promise<PrMetrics | undefined> {
+    const path = this.metricsPath(repo, prNumber);
+    const value = await readJson(path);
+    if (value === undefined) return undefined;
+    if (!Value.Check(PrMetrics, value)) throw new StoreError(`${path}: not valid PR metrics: ${errorsOf(PrMetrics, value)}`);
+    return value;
+  }
+
+  async listPrMetricsPrs(repo: string): Promise<number[]> {
+    const files = await listDir(join(this.repoDir(repo), "metrics"));
     return files
       .map((f) => PR_FILE_RE.exec(f)?.[1])
       .filter((n): n is string => n !== undefined)

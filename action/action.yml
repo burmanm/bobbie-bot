@@ -179,6 +179,11 @@ inputs:
   workflow:
     description: "harvest: the review workflow file whose artifacts are harvested"
     default: .github/workflows/review-bot.yml
+  human-label:
+    description: >-
+      harvest: the label that hands a PR to people, for the metrics timings
+      (Q-18); default review/human
+    default: ""
   repos:
     description: >-
       harvest: the repositories to harvest (owner/name, separated by spaces
@@ -298,5 +303,6 @@ runs:
         RB_SINCE: ${{ inputs.since }}
         RB_WORKFLOW: ${{ inputs.workflow }}
         RB_REPOS: ${{ inputs.repos }}
+        RB_HUMAN_LABEL: ${{ inputs.human-label }}
         RB_WORK_DIR: ${{ inputs.work-dir }}
       run: '"$GITHUB_ACTION_PATH/run.sh" run'

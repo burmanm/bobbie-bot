@@ -26,6 +26,8 @@ test("usage errors exit 2 before any request", async () => {
     ["--store", "s", "--since", "yesterday"],
     ["--store", "s", "--pr", "0"],
     ["--store", "s", "--repo", "o/a", "--repo", "o/b", "--pr", "1"],
+    ["--store", "s", "--human-label", " x"],
+    ["--store", "s", "--human-label", "x".repeat(51)],
     ["--store", "s", "--bogus"],
   ]) {
     const c = io();

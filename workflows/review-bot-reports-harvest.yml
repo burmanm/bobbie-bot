@@ -25,6 +25,8 @@
 #   REVIEW_BOT_REVIEW_WORKFLOW           the review workflow file in those
 #                                        repositories (default
 #                                        .github/workflows/review-bot.yml)
+#   REVIEW_BOT_HUMAN_LABEL               the label that hands a PR to people, for
+#                                        the metrics timings (default review/human)
 #   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE    as in review-bot.yml
 name: review-bot-harvest
 
@@ -102,6 +104,7 @@ jobs:
           store-dir: reports/review-bot
           workflow: ${{ vars.REVIEW_BOT_REVIEW_WORKFLOW || '.github/workflows/review-bot.yml' }}
           since: ${{ inputs.since }}
+          human-label: ${{ vars.REVIEW_BOT_HUMAN_LABEL }}
           image: ${{ vars.REVIEW_BOT_IMAGE }}
       - name: Commit and push the store
         # Also after a partial harvest (exit 1): what was read is kept, and

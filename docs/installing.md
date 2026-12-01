@@ -425,6 +425,7 @@ the same files can conflict on push):
 | `REVIEW_BOT_REPORTS_APP_ID` | variable | The App from step 2 |
 | `REVIEW_BOT_REPORTS_APP_PRIVATE_KEY` | secret | Its private key |
 | `REVIEW_BOT_HARVEST` | variable | `off` stops the job without a PR (L-8) |
+| `REVIEW_BOT_HUMAN_LABEL` | variable | The label that hands a PR to people, for the timings; default `review/human`. Without it, the first review request to a person counts |
 
 It runs daily, when a PR closes, and by hand (with an optional `since` time
 to backfill, up to the artifacts' retention). Each run:
@@ -440,9 +441,15 @@ to backfill, up to the artifacts' retention). Each run:
   starting `[wrong]`, `[intentional]` or `[not-worth-it]` by a person; the
   bot's own "Verified fixed"; a thread resolved after its lines changed
   (`fixed`) or without a change (`unlabelled`). Open threads have none yet;
+- reads each of those PRs' timeline (ready for review, labels, review
+  requests, reviews, pushes, merge) and computes its metrics record
+  (O-1): runs, rounds, cost (marked incomplete when a step, such as an ACP
+  agent's, reported no usage), comments by tag, outcomes, human threads,
+  missed findings and timings;
 - writes, under `review-bot/<owner>/<repo>/<name>/` in the reports
   repository: `runs/pr-<N>/<run id>-<hash>.json` (with `.scripts.json` when
-  codemode ran), `outcomes/pr-<N>.json` and `harvest.json`, the cursor;
+  codemode ran), `outcomes/pr-<N>.json`, `metrics/pr-<N>.json` and
+  `harvest.json`, the cursor;
 - commits and pushes only when something changed.
 
 The job's `GITHUB_TOKEN` has `actions: read` and `pull-requests: read` on
@@ -474,6 +481,7 @@ repository of the reports repository's owner into `review-bot/`.
 | `REVIEW_BOT_HARVEST_APP_PRIVATE_KEY` | secret | Its private key |
 | `REVIEW_BOT_REVIEW_WORKFLOW` | variable | The review workflow file in those repositories, if not `.github/workflows/review-bot.yml` |
 | `REVIEW_BOT_HARVEST` | variable | `off` stops the job (L-8) |
+| `REVIEW_BOT_HUMAN_LABEL` | variable | As in the per-repository harvest |
 | `REVIEW_BOT_NAME`, `REVIEW_BOT_IMAGE` | variable | As in the review workflow |
 
 The App token reaches only the harvest container; the checkout and the push

@@ -16,6 +16,7 @@
  * (listed), 2 usage error.
  */
 import { parseArgs } from "node:util";
+import { DEFAULT_HUMAN_LABEL } from "../core/index.ts";
 import { DEFAULT_REVIEW_WORKFLOW, type HarvestReport, harvest } from "../learn/harvest.ts";
 import { GitHubHarvestSource } from "../learn/github-source.ts";
 import { type FetchLike, gitHubClientFromEnv } from "../platform/github-client.ts";
@@ -24,9 +25,12 @@ import type { Io } from "./main.ts";
 
 export const HARVEST_USAGE = `  review-bot harvest --store <dir> [--repo o/r]... [--name main]
                   [--workflow ${DEFAULT_REVIEW_WORKFLOW}] [--since <ISO time>] [--pr N]...
+                  [--human-label ${DEFAULT_HUMAN_LABEL}]
                   Copy run records from the review workflow's artifacts into
                   the store directory and store each PR's finding outcomes
-                  (A-7, L-2), for each --repo (default GITHUB_REPOSITORY).
+                  and metrics record (A-7, L-2, O-1), for each --repo
+                  (default GITHUB_REPOSITORY). --human-label: the label that
+                  hands a PR to people, for the timings (Q-18).
                   --pr needs exactly one repository. Token in GH_TOKEN or
                   GITHUB_TOKEN with actions: read and pull-requests: read;
                   only reads, so a user's token works (GH_TOKEN=$(gh auth token))
@@ -40,6 +44,8 @@ export interface HarvestDeps {
 
 const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
 const WORKFLOW_RE = /^\.github\/workflows\/[A-Za-z0-9._-]+\.ya?ml$/;
+/** A GitHub label name as the workflows pass it: printable, no leading space, at most 50 characters. */
+const LABEL_RE = /^[^\s\u0000-\u001f\u007f][^\u0000-\u001f\u007f]{0,49}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 
 export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDeps = {}): Promise<number> {
@@ -55,6 +61,7 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
         workflow: { type: "string" },
         since: { type: "string" },
         pr: { type: "string", multiple: true },
+        "human-label": { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -76,6 +83,8 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
   const prs = (a.pr ?? []).map((p) => (/^[1-9][0-9]{0,9}$/.test(p) ? Number(p) : NaN));
   if (prs.some((n) => Number.isNaN(n))) problems.push("--pr must be a PR number");
   if (prs.length > 0 && repos.length > 1) problems.push("--pr needs exactly one --repo");
+  const humanLabel = a["human-label"];
+  if (humanLabel !== undefined && !LABEL_RE.test(humanLabel)) problems.push(`invalid --human-label: ${JSON.stringify(humanLabel)}`);
   if (problems.length > 0) {
     io.stderr(`harvest: ${problems.join("; ")}\n\n${HARVEST_USAGE}`);
     return 2;
@@ -101,6 +110,7 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
         workflowPath: workflow,
         ...(a.since !== undefined ? { since: a.since } : {}),
         ...(prs.length > 0 ? { prs } : {}),
+        ...(humanLabel !== undefined ? { humanLabel } : {}),
         ...(deps.now ? { now: deps.now } : {}),
         log: (l) => io.stderr(`${l}\n`),
       });
@@ -116,7 +126,7 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
     for (const e of report.errors) io.stderr(`${repo}: failed: ${e}\n`);
     io.stderr(
       `harvest ${repo} ai-review/${name}: ${report.artifacts.harvested} of ${report.artifacts.listed} artifact(s), ${report.records.stored} new record(s), ` +
-        `${report.prs.filter((p) => p.changed).length} of ${report.prs.length} PR(s) with changed outcomes, ${report.state.openPrs.length} open\n`,
+        `${report.prs.filter((p) => p.changed).length} of ${report.prs.length} PR(s) with changed outcomes or metrics, ${report.state.openPrs.length} open\n`,
     );
     reports.push({ repo, ...report });
   }

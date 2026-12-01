@@ -11,7 +11,7 @@
  * so a harvest can be repeated and a reports repository gets no empty commits.
  */
 import { Type, type Static } from "typebox";
-import type { PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
+import type { PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
 
 export const HARVEST_STATE_SCHEMA_VERSION = 1;
 
@@ -46,6 +46,11 @@ export interface Store {
   getOutcomes(repo: string, prNumber: number): Promise<PrOutcomes | undefined>;
   /** PR numbers with outcomes stored. */
   listOutcomePrs(repo: string): Promise<number[]>;
+  /** Replaces the PR's metrics record (O-1); unchanged content writes nothing, whatever `generatedAt` says. */
+  putPrMetrics(metrics: PrMetrics): Promise<PutResult>;
+  getPrMetrics(repo: string, prNumber: number): Promise<PrMetrics | undefined>;
+  /** PR numbers with a metrics record stored. */
+  listPrMetricsPrs(repo: string): Promise<number[]>;
   getHarvestState(repo: string): Promise<HarvestState | undefined>;
   putHarvestState(repo: string, state: HarvestState): Promise<PutResult>;
 }

@@ -1,14 +1,15 @@
 /**
  * The harvest's reads from GitHub (O-2): workflow artifacts and runs
- * (`actions: read`), pull requests and their review threads
+ * (`actions: read`), pull requests with their timelines and review threads
  * (`pull-requests: read`). Nothing is written.
  */
-import type { ReviewThread, ThreadAuthor, ThreadComment } from "../core/index.ts";
+import type { PullTimeline, ReviewThread, ThreadAuthor, ThreadComment, TimelineEvent } from "../core/index.ts";
 import type { GitHubClient } from "../platform/github-client.ts";
 import type { ArtifactInfo, HarvestSource, PullInfo, WorkflowRunInfo } from "./harvest.ts";
 
 const MAX_ARTIFACT_PAGES = 100;
 const MAX_THREAD_PAGES = 100;
+const MAX_TIMELINE_PAGES = 50;
 
 interface ArtifactJson {
   id: number;
@@ -40,6 +41,12 @@ interface ThreadsJson {
         nodes?: Array<{
           isResolved?: boolean;
           isOutdated?: boolean;
+          path?: string | null;
+          subjectType?: string | null;
+          line?: number | null;
+          startLine?: number | null;
+          originalLine?: number | null;
+          originalStartLine?: number | null;
           resolvedBy?: ActorJson | null;
           comments?: { nodes?: CommentJson[] };
         }>;
@@ -54,7 +61,7 @@ const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:St
       reviewThreads(first:50,after:$after){
         pageInfo{hasNextPage endCursor}
         nodes{
-          isResolved isOutdated
+          isResolved isOutdated path subjectType line startLine originalLine originalStartLine
           resolvedBy{login __typename}
           comments(first:100){
             nodes{databaseId author{login __typename} authorAssociation body createdAt reactionGroups{content reactors{totalCount}}}
@@ -64,6 +71,90 @@ const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:St
     }
   }
 }`;
+
+interface TimelineNode {
+  __typename?: string;
+  createdAt?: string;
+  submittedAt?: string | null;
+  databaseId?: number | null;
+  state?: string;
+  author?: ActorJson | null;
+  label?: { name?: string } | null;
+  requestedReviewer?: { __typename?: string } | null;
+  commit?: { oid?: string; committedDate?: string } | null;
+  afterCommit?: { oid?: string } | null;
+}
+
+interface PullJson {
+  repository?: {
+    pullRequest?: {
+      number?: number;
+      state?: string;
+      isDraft?: boolean;
+      createdAt?: string;
+      mergedAt?: string | null;
+      closedAt?: string | null;
+      author?: ActorJson | null;
+      timelineItems?: { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: TimelineNode[] };
+    } | null;
+  } | null;
+}
+
+const PULL_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      number state isDraft createdAt mergedAt closedAt author{login __typename}
+      timelineItems(first:100,after:$after,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT,REVIEW_REQUESTED_EVENT,PULL_REQUEST_REVIEW,MERGED_EVENT,CLOSED_EVENT,REOPENED_EVENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT]){
+        pageInfo{hasNextPage endCursor}
+        nodes{
+          __typename
+          ... on ReadyForReviewEvent{createdAt}
+          ... on ConvertToDraftEvent{createdAt}
+          ... on LabeledEvent{createdAt label{name}}
+          ... on ReviewRequestedEvent{createdAt requestedReviewer{__typename}}
+          ... on PullRequestReview{databaseId submittedAt createdAt state author{login __typename}}
+          ... on MergedEvent{createdAt}
+          ... on ClosedEvent{createdAt}
+          ... on ReopenedEvent{createdAt}
+          ... on PullRequestCommit{commit{oid committedDate}}
+          ... on HeadRefForcePushedEvent{createdAt afterCommit{oid}}
+        }
+      }
+    }
+  }
+}`;
+
+/** One timeline node as an event, or undefined for what the metrics do not use. */
+function timelineEvent(n: TimelineNode): TimelineEvent | undefined {
+  const at = n.createdAt;
+  switch (n.__typename) {
+    case "ReadyForReviewEvent":
+      return at ? { kind: "ready", at } : undefined;
+    case "ConvertToDraftEvent":
+      return at ? { kind: "draft", at } : undefined;
+    case "MergedEvent":
+      return at ? { kind: "merged", at } : undefined;
+    case "ClosedEvent":
+      return at ? { kind: "closed", at } : undefined;
+    case "ReopenedEvent":
+      return at ? { kind: "reopened", at } : undefined;
+    case "LabeledEvent":
+      return at && n.label?.name ? { kind: "labeled", at, label: n.label.name } : undefined;
+    case "ReviewRequestedEvent":
+      return at ? { kind: "review-requested", at, reviewer: n.requestedReviewer?.__typename ?? "User" } : undefined;
+    case "PullRequestReview": {
+      // A pending review has no submittedAt; it is not on the PR yet.
+      if (!n.submittedAt || typeof n.databaseId !== "number") return undefined;
+      return { kind: "review", at: n.submittedAt, id: String(n.databaseId), author: actor(n.author), state: n.state ?? "COMMENTED" };
+    }
+    case "PullRequestCommit":
+      return n.commit?.oid && n.commit.committedDate ? { kind: "commit", at: n.commit.committedDate, sha: n.commit.oid } : undefined;
+    case "HeadRefForcePushedEvent":
+      return at ? (n.afterCommit?.oid ? { kind: "force-push", at, sha: n.afterCommit.oid } : { kind: "force-push", at }) : undefined;
+    default:
+      return undefined;
+  }
+}
 
 function actor(a: ActorJson | null | undefined): ThreadAuthor {
   return { login: a?.login ?? "ghost", type: a?.__typename === "Bot" ? "Bot" : (a?.__typename ?? "User") };
@@ -111,8 +202,30 @@ export class GitHubHarvestSource implements HarvestSource {
   }
 
   async getPull(n: number): Promise<PullInfo> {
-    const p = await this.client.get<{ number: number; state: string; user?: { login?: string } | null }>(`repos/${this.repo}/pulls/${n}`);
-    return { number: p.number, state: p.state === "open" ? "open" : "closed", author: p.user?.login ?? "ghost" };
+    const [owner, name] = this.repo.split("/");
+    const events: TimelineEvent[] = [];
+    let pr: NonNullable<NonNullable<PullJson["repository"]>["pullRequest"]> | undefined;
+    let after: string | null = null;
+    for (let page = 0; ; page++) {
+      if (page >= MAX_TIMELINE_PAGES) throw new Error(`PR ${n}: more than ${MAX_TIMELINE_PAGES * 100} timeline events`);
+      const data: PullJson = await this.client.graphql<PullJson>(PULL_QUERY, { owner, name, number: n, after });
+      const p = data.repository?.pullRequest;
+      if (p == null || typeof p.createdAt !== "string") throw new Error(`PR ${n}: not found`);
+      pr ??= p;
+      for (const node of p.timelineItems?.nodes ?? []) {
+        const e = timelineEvent(node);
+        if (e !== undefined) events.push(e);
+      }
+      const info = p.timelineItems?.pageInfo;
+      if (info?.hasNextPage !== true || !info.endCursor) break;
+      after = info.endCursor;
+    }
+    const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : "open";
+    const author = pr.author?.login ?? "ghost";
+    const timeline: PullTimeline = { author, state, createdAt: pr.createdAt!, isDraft: pr.isDraft === true, events };
+    if (pr.mergedAt) timeline.mergedAt = pr.mergedAt;
+    if (pr.closedAt) timeline.closedAt = pr.closedAt;
+    return { number: pr.number ?? n, state: state === "open" ? "open" : "closed", author, timeline };
   }
 
   async listReviewThreads(n: number): Promise<ReviewThread[]> {
@@ -135,6 +248,12 @@ export class GitHubHarvestSource implements HarvestSource {
         const count = (content: string) => groups.find((g) => g.content === content)?.reactors?.totalCount ?? 0;
         const thread: ReviewThread = { resolved: t.isResolved === true, outdated: t.isOutdated === true, comments, reactions: { up: count("THUMBS_UP"), down: count("THUMBS_DOWN") } };
         if (t.resolvedBy) thread.resolvedBy = actor(t.resolvedBy);
+        if (typeof t.path === "string" && t.path !== "") {
+          // The lines at the commit the comment was written on; none for a comment on the whole file.
+          const end = t.originalLine ?? t.line ?? undefined;
+          const start = t.originalStartLine ?? t.startLine ?? end;
+          thread.location = t.subjectType === "FILE" || end == null || start == null ? { path: t.path } : { path: t.path, startLine: Math.min(start, end), endLine: Math.max(start, end) };
+        }
         out.push(thread);
       }
       if (threads.pageInfo?.hasNextPage !== true || !threads.pageInfo.endCursor) break;
