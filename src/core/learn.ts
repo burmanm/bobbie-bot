@@ -154,6 +154,27 @@ export const MissedCluster = Type.Object(
 );
 export type MissedCluster = Static<typeof MissedCluster>;
 
+export const ProposalStats = Type.Object(
+  {
+    open: Count,
+    merged: Count,
+    closedUnmerged: Count,
+    /** Merged over merged and closed unmerged; absent before any is decided. */
+    acceptance: Type.Optional(Share),
+  },
+  { additionalProperties: false },
+);
+export type ProposalStats = Static<typeof ProposalStats>;
+
+/** L-8: the label on everything the learn job opens. */
+export const LEARN_LABEL = "agent/review-learn";
+/** L-8 "least privilege": the learn job pushes only below this. */
+export const LEARN_BRANCH_PREFIX = "agent/review-learn/";
+/** GitHub's limit on an issue or PR body is 65,536 characters; stay below it. */
+export const MAX_ISSUE_BODY = 60_000;
+/** L-8: retune or switch off below roughly this acceptance. */
+export const MIN_ACCEPTANCE = 0.5;
+
 export const LearnRepo = Type.Object(
   {
     repo: Type.String(),
@@ -173,6 +194,8 @@ export const LearnRepo = Type.Object(
     missed: Type.Array(MissedCluster),
     /** L-6: per `REVIEW.md` line, when the file was given. */
     rules: Type.Optional(RulesData),
+    /** L-8 "measured": the learn job's PRs on the repository, read from GitHub. */
+    proposals: Type.Optional(ProposalStats),
   },
   { additionalProperties: false },
 );
@@ -203,6 +226,8 @@ export interface LearnInputRepo {
   reviewMd?: string;
   /** The repository's run records: citation times and the spot-check (L-6). */
   records?: readonly RunRecord[];
+  /** The learn job's PRs on the repository (L-8), read from GitHub. */
+  proposals?: ProposalStats;
 }
 
 export interface LearnInput {
@@ -425,6 +450,7 @@ export function buildLearnReport(input: LearnInput): LearnReport {
         ...(input.pruneDays === undefined ? {} : { pruneDays: input.pruneDays }),
       });
     }
+    if (r.proposals !== undefined) learnRepo.proposals = r.proposals;
     repos.push(learnRepo);
   }
   const report: LearnReport = {
@@ -557,6 +583,18 @@ function rulesMarkdown(d: RulesData, repo: string, server: string): string[] {
   return out;
 }
 
+function proposalsMarkdown(p: ProposalStats): string[] {
+  const decided = p.merged + p.closedUnmerged;
+  const out = ["### Learn PRs (L-8)", ""];
+  out.push(
+    `${p.open} open, ${p.merged} merged, ${p.closedUnmerged} closed unmerged` +
+      (p.acceptance === undefined ? "." : `: ${pct(p.acceptance)} accepted.`) +
+      (p.acceptance !== undefined && p.acceptance < MIN_ACCEPTANCE && decided >= 2 ? ` Below ${pct(MIN_ACCEPTANCE)}: retune the learn job or switch it off (L-8).` : ""),
+    "",
+  );
+  return out;
+}
+
 export interface LearnMarkdownOptions {
   /** For links to PRs and threads; default https://github.com. */
   serverUrl?: string;
@@ -604,6 +642,7 @@ export function renderLearnRepoMarkdown(r: LearnReport, repo: LearnRepo, o: Lear
     }
   }
   if (repo.rules !== undefined) out.push(...rulesMarkdown(repo.rules, repo.repo, server));
+  if (repo.proposals !== undefined) out.push(...proposalsMarkdown(repo.proposals));
   const quiet = above.filter((c) => c.action === "none").length;
   const below = repo.clusters.length - above.length + repo.missed.length - missedAbove.length;
   const tail: string[] = [];
@@ -627,4 +666,49 @@ export function renderLearnMarkdown(r: LearnReport, o: LearnMarkdownOptions = {}
   if (r.repos.length === 0) out.push("No repositories in the store for this reviewer.", "");
   for (const repo of r.repos) out.push(...renderLearnRepoMarkdown(r, repo, o));
   return `${out.join("\n").trimEnd()}\n`;
+}
+
+/** A learn report holding only `repo`'s entry (for its issue and its files). */
+export function learnReportFor(r: LearnReport, repo: string): LearnReport {
+  const entry = r.repos.find((x) => x.repo === repo);
+  if (entry === undefined) throw new Error(`no ${repo} in the learn report`);
+  return { ...r, repo, repos: [entry] };
+}
+
+/** The hidden first line that marks a repository's report issue (L-8: one per repository and reviewer). */
+export function learnIssueMarker(repo: string, name: string): string {
+  if (!REPO_RE.test(repo)) throw new Error(`invalid repository: ${JSON.stringify(repo)}`);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/.test(name)) throw new Error(`invalid reviewer name: ${JSON.stringify(name)}`);
+  return `<!-- review-bot:learn-report repo=${repo} name=${name} -->`;
+}
+
+export function learnIssueTitle(repo: string, name: string): string {
+  return `review-bot learn: ${repo} (ai-review/${name})`;
+}
+
+export interface LearnIssue {
+  title: string;
+  body: string;
+}
+
+/** Cut Markdown at a line boundary to at most `max` characters, saying where the rest is. */
+export function capMarkdown(md: string, max: number, rest: string): string {
+  if (md.length <= max) return md;
+  const note = `\n\n*Cut at GitHub's size limit. ${rest}*\n`;
+  const cut = md.slice(0, Math.max(0, max - note.length));
+  const nl = cut.lastIndexOf("\n");
+  return `${(nl > 0 ? cut.slice(0, nl) : cut).trimEnd()}${note}`;
+}
+
+/**
+ * The report issue of one repository (L-1, L-4): its learn report and, when
+ * given, its Loop A report (R-3 step 4), under the hidden marker. The body is
+ * inert apart from our own links (H-51) and capped below GitHub's limit.
+ */
+export function renderLearnIssue(r: LearnReport, repo: string, o: LearnMarkdownOptions & { loopMarkdown?: string; fullReportAt?: string } = {}): LearnIssue {
+  const one = learnReportFor(r, repo);
+  const parts = [learnIssueMarker(repo, r.name), renderLearnMarkdown(one, o).trimEnd()];
+  if (o.loopMarkdown !== undefined) parts.push("---", o.loopMarkdown.trimEnd());
+  const body = capMarkdown(`${parts.join("\n\n")}\n`, MAX_ISSUE_BODY, o.fullReportAt === undefined ? "The JSON has everything." : `The full report is ${untrustedCell(o.fullReportAt)} in the reports repository.`);
+  return { title: learnIssueTitle(repo, r.name), body };
 }

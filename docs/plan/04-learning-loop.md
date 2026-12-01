@@ -32,6 +32,15 @@ Two scheduled jobs, both offline ([D-9](README.md#key-decisions)):
   and is optional ([L-4](#l-4--proposing-reviewmd-changes)). Its only
   outputs are that report and pull requests ([P-6](README.md#principles)).
 
+As built (R-5 step 3): the learn job's report runs weekly from the
+reports repository (`workflows/review-bot-learn.yml`). The report issue of
+each reviewed repository lives in the reports repository, one per
+repository and reviewer, found by a hidden marker on a Bot-authored issue
+labelled `agent/review-learn`, and edited in place
+([Q-50](07-roadmap.md#open)). It carries the learn report, the learn PRs'
+acceptance (L-8) and the Loop A report; the same files are committed under
+`review-bot-learn/` as the exported data.
+
 Both are **maintenance agents** in the sense of RP `04-maintenance-agents.md`
 and follow its rules ([L-8](#l-8--guardrails)). The learn job is the
 reviewer-side sibling of RP's *agent-context tuner* (2.2): the tuner asks

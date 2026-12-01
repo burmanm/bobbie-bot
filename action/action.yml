@@ -3,7 +3,8 @@
 # part. Pin it by full commit SHA. Setup and the security model:
 # docs/installing.md.
 #
-# gate, setup, review, complete-check, remove-label, harvest run in a locked-down container:
+# gate, setup, review, complete-check, remove-label, harvest, learn and
+# learn-publish run in a locked-down container:
 # the prebuilt image named by digest in action/image.lock (published by
 # .github/workflows/action-image.yml with provenance), so the jobs download
 # nothing but that image (C-4 "The action image"). Without a digest there,
@@ -13,12 +14,12 @@
 # setup installs the agent directory's packages in a job with no secret and
 # no token (F-7, C-4); it is the only container that downloads anything.
 name: review-bot
-description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label, harvest)
+description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label, harvest, learn, learn-publish)
 author: review-bot
 
 inputs:
   command:
-    description: "gate | prepare | setup | review | complete-check | remove-label | harvest"
+    description: "gate | prepare | setup | review | complete-check | remove-label | harvest | learn | learn-publish"
     required: true
   token:
     description: >-
@@ -169,12 +170,20 @@ inputs:
     default: "3072"
   store-dir:
     description: >-
-      harvest: the store, a directory in the workspace (relative path), for
-      example a subdirectory of the checked-out reports repository (A-7).
-      Mounted read-write; nothing else of the checkout is.
+      harvest, learn: the store, a directory in the workspace (relative
+      path), for example a subdirectory of the checked-out reports
+      repository (A-7). harvest mounts it read-write, learn read-only;
+      nothing else of the checkout is mounted.
+    default: ""
+  out-dir:
+    description: >-
+      learn: where each repository's learn report, Loop A report and issue
+      body are written (a relative directory in the workspace, mounted
+      read-write). learn-publish: the same directory, read-only; each issue
+      is posted in `repo` (the reports repository).
     default: ""
   since:
-    description: "harvest: harvest artifacts created from this ISO time (UTC) instead of where the last harvest stopped"
+    description: "harvest: harvest artifacts created from this ISO time (UTC) instead of where the last harvest stopped. learn: outcomes decided from this date or time"
     default: ""
   workflow:
     description: "harvest: the review workflow file whose artifacts are harvested"
@@ -186,10 +195,11 @@ inputs:
     default: ""
   repos:
     description: >-
-      harvest: the repositories to harvest (owner/name, separated by spaces
-      or newlines) instead of repo, for a harvest run from the reports
-      repository. The token must read each one (actions: read,
-      pull-requests: read).
+      harvest, learn: the repositories to harvest or learn from (owner/name,
+      separated by spaces or newlines) instead of repo, for a job run from
+      the reports repository. The token must read each one (harvest:
+      actions: read, pull-requests: read; learn: contents: read, issues:
+      read).
     default: ""
   work-dir:
     description: Working directory shared by the steps of one job (default $RUNNER_TEMP/review-bot)
@@ -300,6 +310,7 @@ runs:
         RB_WAITING: ${{ inputs.waiting }}
         RB_NO_HISTORY: ${{ inputs.no-history }}
         RB_STORE_DIR: ${{ inputs.store-dir }}
+        RB_OUT_DIR: ${{ inputs.out-dir }}
         RB_SINCE: ${{ inputs.since }}
         RB_WORKFLOW: ${{ inputs.workflow }}
         RB_REPOS: ${{ inputs.repos }}

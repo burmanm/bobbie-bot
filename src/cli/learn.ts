@@ -7,9 +7,28 @@
  *
  * Exit codes: 0 done, 1 the store could not be read, 2 usage error.
  */
-import { readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { BOT_VERSION, buildLearnReport, checkServerUrl, DEFAULT_PRUNE_DAYS, LEARN_MIN_PRS, type LearnInputRepo, type PrMetrics, type PrOutcomes, renderLearnMarkdown } from "../core/index.ts";
+import {
+  BOT_VERSION,
+  buildLearnReport,
+  buildReport,
+  checkServerUrl,
+  DEFAULT_PRUNE_DAYS,
+  LEARN_MIN_PRS,
+  type LearnInputRepo,
+  learnIssueTitle,
+  learnReportFor,
+  MAX_ISSUE_BODY,
+  type PrMetrics,
+  type PrOutcomes,
+  renderLearnIssue,
+  renderLearnMarkdown,
+  renderReportMarkdown,
+} from "../core/index.ts";
+import { listLabelled, proposalStats, readReviewMd, upsertReportIssue } from "../learn/learn-github.ts";
+import { type FetchLike, type GitHubClient, gitHubClientFromEnv } from "../platform/github-client.ts";
 import { BOT_NAME_RE, DirectoryStore, type Store } from "../store/index.ts";
 import type { Io } from "./main.ts";
 
@@ -26,7 +45,18 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   (its default branch's), also each line's citations and
                   outcome mix, lines not cited in --prune-days, and a
                   spot-check of recent reviews (L-6). Default: every
-                  repository in the store. Markdown (default) or JSON
+                  repository in the store. Markdown (default) or JSON.
+                  --from-github: also read each repository's REVIEW.md
+                  (default branch) and its learn PRs (L-8), read-only, with
+                  GH_TOKEN (contents: read, issues: read). --out <dir>:
+                  write <dir>/<owner>/<repo>/<name>/ learn.json, learn.md,
+                  report.json (Loop A) and issue.md instead of stdout
+  review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
+                  Post each issue.md under --dir (from learn report --out)
+                  as that repository's report issue in --issue-repo,
+                  labelled agent/review-learn: created once, then edited in
+                  place. GH_TOKEN: the Actions GITHUB_TOKEN or an App token
+                  with issues: write there (C-5)
 `;
 
 export const REPO_RE = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
@@ -34,7 +64,13 @@ const SINCE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/;
 
 export interface LearnDeps {
   env?: Record<string, string | undefined>;
+  fetch?: FetchLike;
 }
+
+/** The report issue's body in a repository's output directory. */
+export const ISSUE_FILE = "issue.md";
+const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const NAME_RE = /^[A-Za-z0-9._-]{1,100}$/;
 
 /** Every outcome and metrics record of a repository. */
 export async function readRepo(store: Store, repo: string): Promise<{ -readonly [K in keyof LearnInputRepo]: LearnInputRepo[K] }> {
@@ -54,6 +90,7 @@ export async function readRepo(store: Store, repo: string): Promise<{ -readonly 
 export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = {}): Promise<number> {
   const [sub, ...rest] = argv;
   if (sub === "report") return runLearnReport(rest, io, deps);
+  if (sub === "publish") return runLearnPublish(rest, io, deps);
   io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
   return 2;
 }
@@ -74,6 +111,8 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
         "server-url": { type: "string" },
         "review-md": { type: "string", multiple: true },
         "prune-days": { type: "string" },
+        "from-github": { type: "boolean" },
+        out: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -114,16 +153,40 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
     return 2;
   }
 
+  let client: GitHubClient | undefined;
+  if (a["from-github"] === true) {
+    try {
+      client = gitHubClientFromEnv(env, { ...(deps.fetch ? { fetch: deps.fetch } : {}), log: (l) => io.stderr(`${l}\n`), readOnly: true });
+    } catch (e) {
+      io.stderr(`learn report: ${(e as Error).message}\n`);
+      return 2;
+    }
+  }
+
   const store = new DirectoryStore(a.store!, name);
   const repos: LearnInputRepo[] = [];
+  const failed: string[] = [];
   try {
     for (const repo of a.repo !== undefined ? [...new Set(a.repo)] : await store.listRepos()) {
       const r = await readRepo(store, repo);
       const file = reviewMd.get(repo);
-      if (file !== undefined) {
-        r.reviewMd = readFileSync(file, "utf8");
-        r.records = await store.listRunRecords(repo);
+      if (file !== undefined) r.reviewMd = readFileSync(file, "utf8");
+      if (client !== undefined) {
+        // One repository that cannot be read does not stop the others (as harvest).
+        try {
+          if (file === undefined) {
+            const at = await readReviewMd(client, repo);
+            if (at.text !== undefined) r.reviewMd = at.text;
+            io.stderr(`learn ${repo}: ${at.text === undefined ? "no REVIEW.md" : "REVIEW.md"} at ${at.branch}@${at.commit.slice(0, 12)}\n`);
+          }
+          r.proposals = proposalStats(await listLabelled(client, repo));
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          io.stderr(`learn ${repo}: failed: ${msg}\n`);
+          failed.push(repo);
+        }
       }
+      if (r.reviewMd !== undefined) r.records = await store.listRunRecords(repo);
       repos.push(r);
     }
     for (const repo of reviewMd.keys()) if (!repos.some((r) => r.repo === repo)) throw new Error(`--review-md for ${repo}, which has no data in the store`);
@@ -131,16 +194,102 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
     io.stderr(`learn report: ${(e as Error).message}\n`);
     return 1;
   }
-  const report = buildLearnReport({
-    name,
-    toolVersion: BOT_VERSION,
-    minPrs,
-    ...(a.since !== undefined ? { since: a.since } : {}),
-    ...(pruneDays !== undefined ? { pruneDays } : {}),
-    repos,
-  });
-  io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnMarkdown(report, { serverUrl }));
+  const since = a.since !== undefined ? { since: a.since } : {};
+  const report = buildLearnReport({ name, toolVersion: BOT_VERSION, minPrs, ...since, ...(pruneDays !== undefined ? { pruneDays } : {}), repos });
   const above = report.repos.reduce((n, r) => n + r.clusters.filter((c) => c.meetsThreshold).length + r.missed.filter((m) => m.meetsThreshold).length, 0);
   io.stderr(`learn ai-review/${name}: ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}, ${above} cluster(s) at the threshold\n`);
-  return 0;
+
+  if (a.out === undefined) {
+    io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnMarkdown(report, { serverUrl }));
+    return failed.length === 0 ? 0 : 1;
+  }
+  // One directory per repository: its learn report, its Loop A report, and the issue body (L-1).
+  const written: Array<{ repo: string; dir: string }> = [];
+  for (const r of repos) {
+    const dir = join(a.out, ...r.repo.split("/"), name);
+    mkdirSync(dir, { recursive: true });
+    const one = learnReportFor(report, r.repo);
+    const loop = buildReport({ name, toolVersion: BOT_VERSION, ...since, repos: [{ repo: r.repo, metrics: r.metrics, outcomes: r.outcomes }] });
+    const loopMarkdown = renderReportMarkdown(loop);
+    const issue = renderLearnIssue(report, r.repo, { serverUrl, loopMarkdown, fullReportAt: `review-bot-learn/${r.repo}/${name}/learn.md` });
+    writeFileSync(join(dir, "learn.json"), `${JSON.stringify(one, null, 2)}\n`);
+    writeFileSync(join(dir, "learn.md"), `${renderLearnMarkdown(one, { serverUrl }).trimEnd()}\n\n---\n\n${loopMarkdown}`);
+    writeFileSync(join(dir, "report.json"), `${JSON.stringify(loop, null, 2)}\n`);
+    writeFileSync(join(dir, ISSUE_FILE), issue.body);
+    written.push({ repo: r.repo, dir });
+  }
+  io.stdout(`${JSON.stringify({ written, failed }, null, 2)}\n`);
+  return failed.length === 0 ? 0 : 1;
+}
+
+async function runLearnPublish(argv: string[], io: Io, deps: LearnDeps): Promise<number> {
+  const env = deps.env ?? process.env;
+  let a;
+  try {
+    a = parseArgs({ args: argv, options: { dir: { type: "string" }, "issue-repo": { type: "string" }, name: { type: "string" } }, strict: true, allowPositionals: false }).values;
+  } catch (e) {
+    io.stderr(`learn publish: ${(e as Error).message}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const name = a.name ?? "main";
+  const issueRepo = a["issue-repo"] ?? env.GITHUB_REPOSITORY;
+  const problems: string[] = [];
+  if (a.dir === undefined || a.dir === "") problems.push("--dir is required");
+  if (issueRepo === undefined || !REPO_RE.test(issueRepo)) problems.push(`--issue-repo must be owner/name: ${JSON.stringify(issueRepo ?? "")}`);
+  if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
+  if (problems.length > 0) {
+    io.stderr(`learn publish: ${problems.join("; ")}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  let client: GitHubClient;
+  try {
+    client = gitHubClientFromEnv(env, { ...(deps.fetch ? { fetch: deps.fetch } : {}), log: (l) => io.stderr(`${l}\n`) });
+  } catch (e) {
+    io.stderr(`learn publish: ${(e as Error).message}\n`);
+    return 2;
+  }
+  // <dir>/<owner>/<repo>/<name>/issue.md; names are checked before they become a repository.
+  const bodies: Array<{ repo: string; body: string }> = [];
+  const list = (p: string) => {
+    try {
+      return readdirSync(p).sort();
+    } catch {
+      return [];
+    }
+  };
+  for (const owner of list(a.dir!).filter((o) => OWNER_RE.test(o))) {
+    for (const repoName of list(join(a.dir!, owner)).filter((n) => NAME_RE.test(n) && !/^\.+$/.test(n))) {
+      const file = join(a.dir!, owner, repoName, name, ISSUE_FILE);
+      let st;
+      try {
+        st = statSync(file);
+      } catch {
+        continue;
+      }
+      if (!st.isFile() || st.size > MAX_ISSUE_BODY * 4) {
+        io.stderr(`learn publish: ${file} is not a report body\n`);
+        return 1;
+      }
+      bodies.push({ repo: `${owner}/${repoName}`, body: readFileSync(file, "utf8") });
+    }
+  }
+  if (bodies.length === 0) {
+    io.stderr(`learn publish: no ${ISSUE_FILE} for ai-review/${name} under ${a.dir}\n`);
+    return 1;
+  }
+  const results: Array<{ repo: string; action?: string; number?: number; error?: string }> = [];
+  for (const { repo, body } of bodies) {
+    try {
+      if (body.length > 65_536) throw new Error("the body is longer than GitHub allows");
+      const r = await upsertReportIssue(client, issueRepo!, repo, name, { title: learnIssueTitle(repo, name), body });
+      io.stderr(`learn publish ${repo}: issue ${r.number} ${r.action}\n`);
+      results.push({ repo, ...r });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      io.stderr(`learn publish ${repo}: failed: ${msg}\n`);
+      results.push({ repo, error: msg });
+    }
+  }
+  io.stdout(`${JSON.stringify({ issueRepo, results }, null, 2)}\n`);
+  return results.every((r) => r.error === undefined) ? 0 : 1;
 }

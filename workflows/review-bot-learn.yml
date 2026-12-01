@@ -1,0 +1,157 @@
+# review-bot learn workflow (R-5; L-1, L-4, L-6, L-8, C-5).
+#
+# Goes into the organization's reports repository, next to
+# review-bot-reports-harvest.yml, as .github/workflows/review-bot-learn.yml.
+# Weekly and by hand: the learn job's deterministic part. It clusters the
+# harvested outcomes (L-4 steps 1-3), adds each repository's per-line
+# REVIEW.md data (L-6) and its learn PRs' acceptance (L-8), commits the
+# result to review-bot-learn/ here, and posts it with the Loop A report to
+# one issue per reviewed repository in this repository. No model; nothing
+# is written to a reviewed repository.
+#
+#   report    an App token with contents: read and issues: read on the
+#             listed repositories reads their REVIEW.md and learn PRs; the
+#             container reads the store (read-only) and writes only the
+#             output directory. This repository's GITHUB_TOKEN (contents:
+#             write) is used by the checkout and the final push, never by
+#             the container.
+#   publish   this repository's GITHUB_TOKEN with issues: write only posts
+#             the report issues; nothing else is in that job.
+#
+# Configuration (docs/installing.md, "Learn"), in the reports repository:
+#   REVIEW_BOT_HARVEST_REPOS          repositories of this owner, by name (the
+#                                     harvested ones)
+#   REVIEW_BOT_LEARN_APP_ID           App installed on them with contents: read
+#   secrets.REVIEW_BOT_LEARN_APP_PRIVATE_KEY   and issues: read
+#   REVIEW_BOT_LEARN                  "off" stops the job (L-8 kill switch)
+#   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE as in review-bot.yml
+name: review-bot-learn
+
+on:
+  schedule:
+    - cron: "13 5 * * 1"
+  workflow_dispatch:
+    inputs:
+      repos:
+        description: Repositories of this owner to learn from instead of REVIEW_BOT_HARVEST_REPOS (names, comma-separated)
+        type: string
+        required: false
+      since:
+        description: Outcomes decided from this date (YYYY-MM-DD) instead of all
+        type: string
+        required: false
+
+permissions: {}
+
+# One learn run at a time per reviewer; none is cancelled.
+concurrency:
+  group: review-bot-learn-${{ vars.REVIEW_BOT_NAME || 'main' }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    if: vars.REVIEW_BOT_LEARN != 'off' && (inputs.repos != '' || vars.REVIEW_BOT_HARVEST_REPOS != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # this repository: the report files are committed here
+    steps:
+      - name: Repositories to learn from
+        id: list
+        shell: bash
+        env:
+          NAMES: ${{ inputs.repos || vars.REVIEW_BOT_HARVEST_REPOS }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          read -r -a names <<<"$(tr ',\n' '  ' <<<"$NAMES")"
+          [[ ${#names[@]} -gt 0 ]] || { echo "::error title=review-bot::no repositories to learn from"; exit 1; }
+          repos=()
+          for n in "${names[@]}"; do
+            [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=review-bot::not a repository name of this owner: $n"; exit 1; }
+            repos+=("$OWNER/$n")
+          done
+          echo "names=$(IFS=,; echo "${names[*]}")" >>"$GITHUB_OUTPUT"
+          echo "repos=${repos[*]}" >>"$GITHUB_OUTPUT"
+      - name: Read token for the reviewed repositories (no write permission)
+        id: read
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.REVIEW_BOT_LEARN_APP_ID }}
+          private-key: ${{ secrets.REVIEW_BOT_LEARN_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.list.outputs.names }}
+          permission-contents: read
+          permission-issues: read
+      - name: Check out this repository
+        id: checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: reports
+          # The push step sets the credential itself; none is left in .git.
+          persist-credentials: false
+      - name: Learn report (L-4 steps 1-3, L-6, L-8)
+        id: learn
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: learn
+          token: ${{ steps.read.outputs.token }}
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          repos: ${{ steps.list.outputs.repos }}
+          store-dir: reports/review-bot
+          out-dir: reports/review-bot-learn
+          since: ${{ inputs.since }}
+          image: ${{ vars.REVIEW_BOT_IMAGE }}
+      - name: Hand the report to the publish job
+        # Also after a partial run (exit 1): the repositories that were read are published.
+        if: always() && steps.checkout.outcome == 'success' && steps.learn.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-bot-learn-${{ vars.REVIEW_BOT_NAME || 'main' }}
+          path: reports/review-bot-learn
+          retention-days: 1
+          if-no-files-found: error
+      - name: Commit and push the report
+        if: always() && steps.checkout.outcome == 'success' && steps.learn.outcome != 'skipped'
+        shell: bash
+        working-directory: reports
+        env:
+          REPORTS_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git add -A review-bot-learn
+          if git diff --cached --quiet; then echo "report unchanged"; exit 0; fi
+          git -c user.name=review-bot -c user.email=review-bot@users.noreply.github.com \
+            commit -q -m "review-bot learn: run $GITHUB_RUN_ID"
+          auth="$(printf 'x-access-token:%s' "$REPORTS_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          # Harvests push here too; they write only review-bot/.
+          for attempt in 1 2 3; do
+            if git -c http.extraheader="AUTHORIZATION: basic $auth" push -q origin HEAD; then exit 0; fi
+            git -c http.extraheader="AUTHORIZATION: basic $auth" pull -q --rebase origin HEAD
+          done
+          echo "::error title=review-bot::could not push the report after 3 attempts"
+          exit 1
+
+  publish:
+    needs: report
+    if: ${{ !cancelled() && needs.report.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      issues: write # this repository: one report issue per reviewed repository
+    steps:
+      - name: The report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-bot-learn-${{ vars.REVIEW_BOT_NAME || 'main' }}
+          path: learn-out
+      - name: Post the report issues (L-1)
+        id: publish
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: learn-publish
+          token: ${{ github.token }}
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          out-dir: learn-out
+          image: ${{ vars.REVIEW_BOT_IMAGE }}

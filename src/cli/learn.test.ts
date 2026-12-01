@@ -121,3 +121,78 @@ test("--review-md adds L-6's per-line data from the repository's run records; un
     assert.match(unknown.err.join(""), /x\/y, which has no data/);
   });
 });
+
+test("report --from-github --out: REVIEW.md and learn PRs read-only, one directory per repository; publish posts each issue once", async () => {
+  const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
+  const { readFile, readdir } = await import("node:fs/promises");
+  const { LEARN_LABEL, learnIssueMarker } = await import("../core/index.ts");
+  await withLearnStore(async (root) => {
+    const gh = new FakeLearnGitHub();
+    gh.addRepo("o/r", { "REVIEW.md": "## Focus on\n\n1. Nil maps.\n" });
+    gh.addRepo("other/s");
+    gh.addRepo("o/reports");
+    gh.addIssue("o/r", { title: "learn", labels: [LEARN_LABEL], pr: { head: "agent/review-learn/x", base: "main", merged: true }, state: "closed" });
+    const env = { GH_TOKEN: "gho_user_token_is_fine_for_reads", GITHUB_API_URL: "https://api.github.test" };
+    const out = join(root, "..", `learn-out-${process.pid}`);
+    const c = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--from-github", "--out", out], c.io, { env, fetch: gh.fetch }), 0, c.err.join(""));
+    assert.deepEqual(gh.writes(), [], "the report only reads");
+    const summary = JSON.parse(c.out.join("")) as { written: Array<{ repo: string }>; failed: string[] };
+    assert.deepEqual(summary.written.map((w) => w.repo), ["o/r", "other/s"]);
+    assert.deepEqual((await readdir(join(out, "o", "r", "main"))).sort(), ["issue.md", "learn.json", "learn.md", "report.json"]);
+    const learn = JSON.parse(await readFile(join(out, "o", "r", "main", "learn.json"), "utf8")) as LearnReport;
+    assert.equal(learn.repo, "o/r");
+    assert.deepEqual(learn.repos[0]!.proposals, { open: 0, merged: 1, closedUnmerged: 0, acceptance: 1 });
+    assert.equal(learn.repos[0]!.rules!.lines.find((l) => l.label === "Focus on 1")!.citations, 3);
+    const body = await readFile(join(out, "o", "r", "main", "issue.md"), "utf8");
+    assert.ok(body.startsWith(`${learnIssueMarker("o/r", "main")}\n`));
+    assert.match(body, /# review-bot report: /, "the Loop A report is in the issue too");
+    assert.match(body, /### Learn PRs \(L-8\)/);
+
+    // publish, with the reports repository's token: one issue per repository, then edits in place.
+    const pubEnv = { GH_TOKEN: "ghs_installation", GITHUB_API_URL: "https://api.github.test", GITHUB_REPOSITORY: "o/reports" };
+    for (let i = 0; i < 2; i++) {
+      const p = io();
+      assert.equal(await runLearnCommand(["publish", "--dir", out], p.io, { env: pubEnv, fetch: gh.fetch }), 0, p.err.join(""));
+      const r = JSON.parse(p.out.join("")) as { results: Array<{ repo: string; action: string }> };
+      assert.deepEqual(r.results.map((x) => x.action), i === 0 ? ["created", "created"] : ["unchanged", "unchanged"]);
+    }
+    const issues = gh.repos.get("o/reports")!.issues;
+    assert.deepEqual(issues.map((i) => i.title), ["review-bot learn: o/r (ai-review/main)", "review-bot learn: other/s (ai-review/main)"]);
+    assert.equal(gh.repos.get("o/r")!.issues.length, 1, "nothing is written to a reviewed repository");
+
+    // A user's token cannot publish (C-5).
+    const user = io();
+    assert.equal(await runLearnCommand(["publish", "--dir", out, "--issue-repo", "o/reports"], user.io, { env: { GH_TOKEN: "gho_x" }, fetch: gh.fetch }), 2);
+    assert.match(user.err.join(""), /C-5/);
+    const { rm } = await import("node:fs/promises");
+    await rm(out, { recursive: true, force: true });
+  });
+});
+
+test("report --from-github: a repository that cannot be read is reported and the others are written (exit 1)", async () => {
+  const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
+  await withLearnStore(async (root) => {
+    const gh = new FakeLearnGitHub();
+    gh.addRepo("o/r");
+    const c = io();
+    const out = join(root, "out");
+    assert.equal(await runLearnCommand(["report", "--store", root, "--from-github", "--out", out], c.io, { env: { GH_TOKEN: "ghs_x", GITHUB_API_URL: "https://api.github.test" }, fetch: gh.fetch }), 1);
+    assert.match(c.err.join(""), /learn other\/s: failed/);
+    assert.deepEqual((JSON.parse(c.out.join("")) as { failed: string[] }).failed, ["other/s"]);
+    const none = io();
+    assert.equal(await runLearnCommand(["report", "--store", root, "--from-github"], none.io, { env: {} }), 2);
+  });
+});
+
+test("publish: usage errors, and nothing to publish", async () => {
+  for (const args of [["publish"], ["publish", "--dir", "d", "--issue-repo", "x"], ["publish", "--dir", "d", "--name", "../x", "--issue-repo", "o/r"]]) {
+    const c = io();
+    assert.equal(await runLearnCommand(args, c.io, { env: { GH_TOKEN: "ghs_x" } }), 2, args.join(" "));
+  }
+  await withLearnStore(async (root) => {
+    const c = io();
+    assert.equal(await runLearnCommand(["publish", "--dir", root, "--issue-repo", "o/reports"], c.io, { env: { GH_TOKEN: "ghs_x" } }), 1);
+    assert.match(c.err.join(""), /no issue\.md/);
+  });
+});

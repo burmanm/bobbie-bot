@@ -451,3 +451,70 @@ test("central harvest: the repository list becomes owner/name for harvest and na
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ---- the learn job (R-5; L-1, L-8, C-5) ---------------------------------------
+
+const learnText = read("workflows/review-bot-learn.yml");
+const learnWf = parse(learnText) as {
+  on: Record<string, unknown>;
+  permissions: Record<string, string>;
+  concurrency: { group: string; "cancel-in-progress": boolean };
+  jobs: Record<string, Job & { if?: string }>;
+};
+
+test("learn: weekly and by hand, never on a PR event; each job exactly its permissions; kill switch", () => {
+  assert.deepEqual(learnWf.permissions, {});
+  assert.deepEqual(Object.keys(learnWf.on).sort(), ["schedule", "workflow_dispatch"]);
+  assert.doesNotMatch(learnText, /pull_request/);
+  assert.equal(learnWf.concurrency["cancel-in-progress"], false);
+  assert.deepEqual(Object.keys(learnWf.jobs), ["report", "publish"]);
+  assert.deepEqual(learnWf.jobs.report!.permissions, { contents: "write" });
+  assert.deepEqual(learnWf.jobs.publish!.permissions, { issues: "write" });
+  assert.match(learnWf.jobs.report!.if!, /vars\.REVIEW_BOT_LEARN != 'off'/);
+  assert.equal(learnWf.jobs.publish!.needs, "report");
+  for (const job of Object.values(learnWf.jobs)) assert.ok(job["timeout-minutes"] !== undefined);
+});
+
+test("learn report: the container gets a read-only App token (contents, issues) for the listed repositories; GITHUB_TOKEN stays in checkout and push", () => {
+  const steps = learnWf.jobs.report!.steps;
+  const tok = steps.find((s) => s.id === "read")!;
+  assert.deepEqual(
+    Object.fromEntries(Object.entries(tok.with ?? {}).filter(([k]) => k.startsWith("permission-"))),
+    { "permission-contents": "read", "permission-issues": "read" },
+  );
+  assert.equal(tok.with?.repositories, "${{ steps.list.outputs.names }}");
+  const l = steps.find((s) => s.id === "learn")!;
+  assert.match(l.uses!, ACTION);
+  assert.equal(l.with?.command, "learn");
+  assert.equal(l.with?.token, "${{ steps.read.outputs.token }}");
+  assert.equal(l.with?.["store-dir"], "reports/review-bot");
+  assert.doesNotMatch(JSON.stringify(l), /github\.token|secrets\./);
+  const co = steps.find((s) => s.id === "checkout")!;
+  assert.equal(co.with?.["persist-credentials"], false);
+  assert.equal(co.with?.repository, undefined, "checks out the reports repository itself");
+  assert.equal(steps.at(-1)!.env?.REPORTS_TOKEN, "${{ github.token }}");
+  const declared = new Set(Object.keys(action.inputs));
+  for (const s of [...steps, ...learnWf.jobs.publish!.steps]) for (const k of s.uses !== undefined && ACTION.test(s.uses) ? Object.keys(s.with ?? {}) : []) assert.ok(declared.has(k), `undeclared action input ${k}`);
+});
+
+test("learn publish: only GITHUB_TOKEN with issues: write, on this repository; no App token, no checkout, no secret", () => {
+  const steps = learnWf.jobs.publish!.steps;
+  assert.ok(!steps.some((s) => s.uses?.startsWith("actions/create-github-app-token@") || s.uses?.startsWith("actions/checkout@")));
+  const p = steps.find((s) => s.id === "publish")!;
+  assert.equal(p.with?.command, "learn-publish");
+  assert.equal(p.with?.token, "${{ github.token }}");
+  assert.equal(p.with?.repo, undefined, "the issue goes in this repository (the default)");
+  assert.doesNotMatch(JSON.stringify(steps), /secrets\./);
+});
+
+test("learn: every action pinned by SHA; scripts parse and carry no expression; the repository list script is the central harvest's", () => {
+  for (const job of Object.values(learnWf.jobs)) {
+    for (const s of job.steps) {
+      if (s.uses) assert.ok(PINNED.test(s.uses) || ACTION.test(s.uses), `not pinned by SHA: ${s.uses}`);
+      assert.ok(s.run === undefined || !s.run.includes("${{"), String(s.name));
+      if (s.run !== undefined) execFileSync("bash", ["-n"], { input: s.run });
+    }
+  }
+  const list = (wf: typeof learnWf, job: string) => wf.jobs[job]!.steps.find((s) => s.id === "list")!.run!.replace(/harvest|learn from/g, "");
+  assert.equal(list(learnWf, "report"), list(centralWf, "harvest"));
+});

@@ -574,6 +574,46 @@ node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --fo
 - Suggested actions are only suggestions: the report proposes nothing by
   itself. Reply reasons and paths are shown as inert code (H-51).
 
+### The learn workflow (R-5)
+
+`workflows/review-bot-learn.yml` goes into the reports repository, as
+`.github/workflows/review-bot-learn.yml`. It runs weekly and by hand (with
+optional `repos` and `since` inputs) over the repositories the harvest
+lists. For each one it runs `learn report --from-github`, commits the
+result to `review-bot-learn/<owner>/<repo>/<name>/` (`learn.json`,
+`learn.md`, the Loop A `report.json`, and `issue.md`), and posts
+`issue.md` as that repository's **report issue in the reports
+repository**, labelled `agent/review-learn`: created once, then edited in
+place. An issue people closed is edited but stays closed. It opens no PR.
+
+1. Install a GitHub App on the reviewed repositories with **Contents:
+   read** and **Issues: read** (the job reads `REVIEW.md` from each
+   default branch and lists the `agent/review-learn` PRs, to measure their
+   acceptance, L-8). The token it asks for has only those.
+2. Set, in the reports repository:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `REVIEW_BOT_HARVEST_REPOS` | variable | The repositories, as for the harvest (or the `repos` input) |
+| `REVIEW_BOT_LEARN_APP_ID` | variable | The App from step 1 |
+| `REVIEW_BOT_LEARN_APP_PRIVATE_KEY` | secret | Its private key |
+| `REVIEW_BOT_LEARN` | variable | `off` stops the job (L-8) |
+| `REVIEW_BOT_NAME`, `REVIEW_BOT_IMAGE` | variable | As in the review workflow |
+
+The App token reaches only the `report` job's container, which mounts the
+store read-only and writes only its output directory. The reports
+repository's `GITHUB_TOKEN` is used with `contents: write` by the checkout
+and push of that job, and with only `issues: write` by the separate
+`publish` job, whose container posts the issues. No token can write to a
+reviewed repository.
+
+Run the same report on a workstation with a user's token (it only reads):
+
+```bash
+GH_TOKEN=$(gh auth token) node src/cli/main.ts learn report --store ~/review-store \
+  --repo k8ssandra/cass-operator --from-github --out ~/learn-out
+```
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,
@@ -590,6 +630,8 @@ checks out the PR, and nothing from the PR is executed anywhere.
 | `prepare` | **none**, ever (always `GITHUB_TOKEN`) | contents: read | Download the base and head trees as tarballs; run `go mod download` on a copy of the head's `go.mod` | Write to the PR, the repository, the Actions cache or any secret; build, test or `go generate` |
 | `setup` | **none**, and no token | none | Download the packages the agent directory lists (registries, git hosts) with lifecycle scripts off; upload the result | Read the PR or anything from it; post anything; run install scripts |
 | `review` | the model provider key (review step only); the App private key with the App identity | pull-requests: write, checks: write; on private repositories with the history tools also contents: read, issues: read | Post one review, thread replies, resolve its own threads, the check; upload the run record | Push, merge, approve, change labels, read other secrets, write to the repository or storage, run anything from the snapshot |
+| `learn` report (reports repository) | the learn App's private key | its App token: contents: read, issues: read on the listed repositories; the job's `GITHUB_TOKEN`: contents: write on the reports repository, for checkout and push only | Read the store, each repository's `REVIEW.md` and learn PRs; write the report files | Write to a reviewed repository; run a model; run anything from a PR |
+| `learn` publish (reports repository) | none | issues: write on the reports repository | Create and edit its own report issues | Anything else |
 
 ### The review job
 

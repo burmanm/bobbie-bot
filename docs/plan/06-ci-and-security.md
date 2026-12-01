@@ -215,6 +215,15 @@ learn `contents: write` restricted to `agent/*` branches, `pull-requests:
 write`, `issues: write`. Provider keys are organization or repository
 secrets passed by environment to the runner only.
 
+As built (R-5 step 3, `workflows/review-bot-learn.yml`): the learn report
+runs in the reports repository. Its container gets an App token with
+`contents: read` and `issues: read` on the reviewed repositories (their
+`REVIEW.md`, their `agent/review-learn` PRs) and the store read-only; the
+reports repository's `GITHUB_TOKEN` commits the report (`contents: write`,
+outside the container) and, in a separate job with only `issues: write`,
+posts one report issue per reviewed repository in the reports repository.
+Posting refuses a user's token; the report's reads accept one.
+
 ## C-6 — Model provider
 
 First deployment uses **OpenRouter**, which pi supports natively
