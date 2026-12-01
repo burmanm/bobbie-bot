@@ -91,3 +91,46 @@ export function planFixtures(findings: readonly ClusterFinding[], records: reado
 
 /** Normalised text of a line, as a check's hit is compared with a flagged line. */
 export const lineKey = (s: string) => s.trim().replace(/\s+/g, " ");
+
+// ---- judging a detector's output on the fixtures (R-6 step 3) ------------------------
+
+export interface Hit {
+  path: string;
+  line: number;
+  text: string;
+}
+
+/** `path:line: text` lines, as pi's grep prints matches; context lines (`path-line-`) and notices are not hits. */
+export function parseHits(output: string): Hit[] {
+  const out: Hit[] = [];
+  for (const raw of output.split(/\r?\n/)) {
+    const m = /^(.+?):(\d+): ?(.*)$/.exec(raw);
+    if (m !== null && !/\s/.test(m[1]!)) out.push({ path: m[1]!.replace(/^\.\//, ""), line: Number(m[2]), text: m[3]! });
+  }
+  return out;
+}
+
+/** The same file: equal, or one path ends with the other (grep prints paths relative to where it searched). */
+export function samePath(a: string, b: string): boolean {
+  const x = a.replace(/^\.\//, "");
+  const y = b.replace(/^\.\//, "");
+  return x === y || x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
+}
+
+export interface FixtureJudgement {
+  /** Reported a line in the anchor's range at the flagged head. */
+  mustFlag: boolean;
+  /** Reported no flagged line at the fixed head; absent without a must-not-flag case. */
+  mustNotFlag?: boolean;
+}
+
+export function judgeFixture(f: CheckFixture, flaggedHits: readonly Hit[], fixedHits: readonly Hit[] | undefined): FixtureJudgement {
+  const j: FixtureJudgement = { mustFlag: flaggedHits.some((h) => samePath(h.path, f.path) && h.line >= f.startLine && h.line <= f.endLine) };
+  if (fixedHits !== undefined && f.fixed !== undefined && f.fixed.exists !== false) {
+    const flagged = new Set((f.flagged.lines ?? []).map(lineKey).filter((k) => k !== ""));
+    j.mustNotFlag = !fixedHits.some((h) => samePath(h.path, f.path) && flagged.has(lineKey(h.text)));
+  } else if (f.fixed?.exists === false) {
+    j.mustNotFlag = true;
+  }
+  return j;
+}

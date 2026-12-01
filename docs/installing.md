@@ -694,6 +694,13 @@ flag) and the same file at the PR's next reviewed head (must not flag).
 The trees are extracted under `--work` (default a temporary directory) and
 only read.
 
+`--replay` then replays each detector script behind a candidate on those
+trees with pi's replay, without a model (`codemode` with `grep`, `find`
+and `ls` only, read-only), and says whether it *holds*: it reports every
+flagged line and none of them in the fixed versions. The scripts are
+model-written and read PR content, so run this where you run `eval`, with
+no token and no model key in the environment.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

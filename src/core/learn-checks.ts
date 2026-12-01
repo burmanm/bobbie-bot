@@ -28,6 +28,30 @@ export const CandidateScript = Type.Object(
 );
 export type CandidateScript = Static<typeof CandidateScript>;
 
+export const ScriptHold = Type.Object(
+  {
+    /** The runs and ids of the scripts with this source. */
+    scripts: Type.Array(Type.Object({ runId: Type.String(), scriptId: Type.String() }, { additionalProperties: false })),
+    /** SHA-256 of the source, the same across runs that saved the same script. */
+    sourceSha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+    holds: Type.Boolean(),
+    reason: Type.String(),
+    cases: Type.Array(
+      Type.Object(
+        {
+          prNumber: Type.Integer({ minimum: 1 }),
+          path: Type.String(),
+          mustFlag: Type.Boolean(),
+          mustNotFlag: Type.Optional(Type.Boolean()),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type ScriptHold = Static<typeof ScriptHold>;
+
 export const CheckCandidate = Type.Object(
   {
     /** The cluster's id. */
@@ -43,6 +67,8 @@ export const CheckCandidate = Type.Object(
     byClass: ClassCounts,
     /** L-5 step 2, when a clone of the repository was given. */
     fixtures: Type.Optional(Type.Array(CheckFixture)),
+    /** R-6 step 3: each distinct detector source replayed on the fixtures. */
+    holds: Type.Optional(Type.Array(ScriptHold)),
   },
   { additionalProperties: false },
 );
@@ -156,8 +182,24 @@ export function renderChecksRepoMarkdown(r: LearnChecksRepo, o: { serverUrl: str
     for (const s of k.scripts) out.push(`- ${threadLink(o.serverUrl, r.repo, s.prNumber)}, run ${untrustedCell(s.runId)}, ${untrustedCell(s.scriptId)}: ${s.class} (${untrustedCell(s.reason)})`);
     if (k.scripts.length > 0) out.push("");
     if (k.fixtures !== undefined) out.push(...fixturesMarkdown(k.fixtures, r.repo, o.serverUrl));
+    if (k.holds !== undefined) out.push(...holdsMarkdown(k.holds));
     out.push(...(o.candidateDetails?.(k) ?? []));
   }
+  return out;
+}
+
+function holdsMarkdown(holds: readonly ScriptHold[]): string[] {
+  if (holds.length === 0) return ["No detector script to replay.", ""];
+  const out = ["Detector scripts replayed on the fixtures, without a model (R-6):", ""];
+  for (const h of holds) {
+    const flag = h.cases.filter((c) => c.mustFlag).length;
+    const not = h.cases.filter((c) => c.mustNotFlag !== undefined);
+    out.push(
+      `- ${h.scripts.map((s) => `${untrustedCell(s.runId)} ${untrustedCell(s.scriptId)}`).join(", ")}: **${h.holds ? "holds" : "does not hold"}**; ` +
+        `flags ${flag} of ${h.cases.length} must-flag case(s), passes ${not.filter((c) => c.mustNotFlag).length} of ${not.length} must-not-flag case(s) (${untrustedCell(h.reason)})`,
+    );
+  }
+  out.push("");
   return out;
 }
 

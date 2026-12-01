@@ -255,6 +255,16 @@ check holds on a must-flag case when it reports a line in the anchor's
 range, and on a must-not-flag case when it reports no line whose text is
 one of the flagged lines ([Q-59](07-roadmap.md#open)).
 
+As built (R-6 step 3, `src/learn/hold.ts`, `learn checks --replay`): each
+distinct detector source behind a candidate is replayed with pi's replay
+(no model; `codemode` with only `grep`, `find` and `ls` over the tree,
+read-only) on the tree of every must-flag case and its must-not-flag case.
+Its hits are pi's `path:line: text` lines. It *holds* when it reports every
+flagged line, there is at least one must-not-flag case, and it reports none
+of the flagged lines there ([Q-60](07-roadmap.md#open)). The replay runs
+model-written code that read PR content, so it runs only in `learn checks`,
+in a process with no token and no model key, never in the learn workflow.
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an

@@ -286,7 +286,7 @@ test("propose: an installation token opens the validated proposal's PR; a user's
 
 test("checks (R-6): the census and the check candidates from the store; usage errors", async () => {
   const { runRecordWith, finding, findingOutcome, prOutcomesWith } = await import("../core/test-fixtures.ts");
-  for (const args of [["checks"], ["checks", "--store", "s", "--format", "x"], ["checks", "--store", "s", "--since", "soon"]]) {
+  for (const args of [["checks"], ["checks", "--store", "s", "--format", "x"], ["checks", "--store", "s", "--since", "soon"], ["checks", "--store", "s", "--replay"], ["checks", "--store", "s", "--repo-dir", "x"]]) {
     const c = io();
     assert.equal(await runLearnCommand(args, c.io, { env: {} }), 2, args.join(" "));
   }

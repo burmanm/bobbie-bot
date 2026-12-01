@@ -111,6 +111,8 @@ export interface LearnDeps {
   env?: Record<string, string | undefined>;
   fetch?: FetchLike;
   signal?: AbortSignal;
+  /** Tests: the replayer of `checks --replay` (default pi's, without a model). */
+  replayer?: () => Promise<import("../learn/hold.ts").Replayer>;
   /** Tests: how `validate` reads a case and a merge base (default: GitHub through `gh`). */
   validate?: Pick<ValidateOptions, "source" | "resolveBase" | "now">;
 }

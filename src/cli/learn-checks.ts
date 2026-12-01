@@ -14,6 +14,8 @@ import { join, resolve } from "node:path";
 import { planFixtures, type RunRecord } from "../core/index.ts";
 import { GitArchiveSnapshots } from "../platform/index.ts";
 import { readFixtures, TreeCache } from "../learn/trees.ts";
+// hold.ts loads pi only inside piReplayer (F-7).
+import { holdScripts, type Replayer, scriptIndex } from "../learn/hold.ts";
 import type { Io } from "./main.ts";
 import { type LearnDeps, readRepo, REPO_RE } from "./learn.ts";
 
@@ -29,7 +31,11 @@ export const LEARN_CHECKS_USAGE = `  review-bot learn checks --store <dir> [--re
                   reviewed heads), also fixtures from history (L-5 step 2):
                   the flagged lines at the reviewed head (must flag) and the
                   file at the PR's next reviewed head (must not flag); trees
-                  are extracted under --work. Nothing is run
+                  are extracted under --work. --replay: replay each detector
+                  script on those trees without a model (pi's codemode,
+                  only grep/find/ls, read-only) and say whether it holds:
+                  reports every flagged line and none of the fixed ones.
+                  No token and no model key is used
 `;
 
 const SINCE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/;
@@ -50,6 +56,7 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
         "server-url": { type: "string" },
         "repo-dir": { type: "string", multiple: true },
         work: { type: "string" },
+        replay: { type: "boolean" },
       },
       strict: true,
       allowPositionals: false,
@@ -81,6 +88,7 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
     if (repo === undefined) problems.push(`--repo-dir needs owner/name=<dir> unless exactly one --repo is given: ${JSON.stringify(v)}`);
     else repoDirs.set(repo, resolve(m?.[2] ?? v));
   }
+  if (a.replay === true && repoDirs.size === 0) problems.push("--replay needs --repo-dir: the scripts run on the fixtures' trees");
   if (problems.length > 0) {
     io.stderr(`learn checks: ${problems.join("; ")}\n\n${LEARN_CHECKS_USAGE}`);
     return 2;
@@ -89,12 +97,14 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
   const repos: LearnInputRepo[] = [];
   const censuses = new Map<string, ScriptCensus>();
   const records = new Map<string, RunRecord[]>();
+  const indexes = new Map<string, ReturnType<typeof scriptIndex>>();
   try {
     for (const repo of a.repo !== undefined ? [...new Set(a.repo)] : await store.listRepos()) {
       repos.push(await readRepo(store, repo));
       const runs = await store.listRunsWithScripts(repo);
       censuses.set(repo, scriptCensus(runs));
       records.set(repo, runs.map((r) => r.record));
+      indexes.set(repo, scriptIndex(runs));
     }
   } catch (e) {
     io.stderr(`learn checks: ${(e as Error).message}\n`);
@@ -104,6 +114,7 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
   const report = buildLearnChecks(learn, censuses);
   // L-5 step 2: fixtures from the clone's trees.
   const work = resolve(a.work ?? mkdtempSync(join(tmpdir(), "review-bot-checks-")));
+  let replay: Replayer | undefined;
   for (const r of report.repos) {
     const dir = repoDirs.get(r.repo);
     if (dir === undefined) continue;
@@ -112,6 +123,11 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
     for (const c of r.candidates) {
       const cluster = clusters.find((x) => x.id === c.id)!;
       c.fixtures = await readFixtures(planFixtures(cluster.listed, records.get(r.repo) ?? []), trees);
+      // R-6 step 3: the detector scripts replayed on the fixtures. pi is loaded only here (F-7).
+      if (a.replay === true) {
+        replay ??= await (deps.replayer ?? (await import("../learn/hold.ts")).piReplayer)();
+        c.holds = await holdScripts({ candidate: c, fixtures: c.fixtures, scripts: indexes.get(r.repo)!, trees, replay });
+      }
     }
   }
   io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnChecksMarkdown(report, { serverUrl }));
