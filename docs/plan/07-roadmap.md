@@ -225,6 +225,17 @@ Q-8.
 - Pruning and follow-`REVIEW.md` data
   ([L-6](04-learning-loop.md#l-6--pruning)).
 
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Cluster report from the store alone: select, cluster, threshold ([L-4](04-learning-loop.md#l-4--proposing-reviewmd-changes) steps 1–3), each cluster's L-4 step 4 action as a suggestion, check candidates flagged ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check)), missed issues clustered by place; `review-bot learn report` as JSON (`kind: "learn"`) and Markdown | A fixture store gives the expected clusters; only maintainers' replies count towards the 3-PR threshold ([L-8](04-learning-loop.md#l-8--guardrails)); the same store gives the same bytes; reply text is inert (H-51) |
+| 2 | Per-`REVIEW.md`-line data ([L-6](04-learning-loop.md#l-6--pruning), E-3): citations and outcome mix per line, lines not cited in a long window, citations that match no line, a spot-check sample of reviews and the lines they applied | A fixture `REVIEW.md` and store give each line's counts; a line cited outside the window, or in a section that never yields findings, is no prune candidate |
+| 3 | The report issue and the learn workflow ([L-1](04-learning-loop.md#l-1--shape-of-the-loop), L-8): the learn report and the Loop A report posted to one issue per reviewed repository, labelled `agent/review-learn`, in the reports repository; learn PRs' acceptance measured; action command `learn`; kill switch | A fake GitHub sees the issue created once and then edited in place; the workflow's jobs have exactly their C-5 permissions, the container never holds a write token for a reviewed repository, and the job is off by a variable |
+| 4 | Drafting with the optional `learner` role (L-4 steps 4–5): one `submit_proposal` per cluster, the edit applied to `REVIEW.md` by code, the proposal stored | With the scripted model a cluster gives a stored proposal whose edit applies; an edit that does not apply, or is too large, is refused; without a `learner` role nothing is drafted |
+| 5 | Validation by replay (L-4 step 6): the source PRs as an eval corpus, baseline and edited `REVIEW.md` as variants, through `review-bot eval`'s replay; a mechanical verdict; the eval report attached | On a fixture corpus with the scripted model, a "Don't flag" proposal passes when the unwanted findings go and no `fixed` one is lost, and fails otherwise; a "Focus on" proposal passes only when the missed issue is found |
+| 6 | Learn PRs (L-4 step 7, L-8): a validated proposal becomes a PR on an `agent/review-learn/*` branch with the evidence and replay report; review budget, no duplicates, report-only by default | A fake GitHub: at most the budget of open learn PRs; a proposal already open, merged or closed unmerged is not proposed again; a `REVIEW.md` changed since drafting is not overwritten; nothing is opened unless PRs are switched on |
+
 Exit: at least one cycle where merged proposals pass E-5 and the `fixed`
 share does not fall.
 
