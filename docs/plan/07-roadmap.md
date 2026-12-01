@@ -225,8 +225,45 @@ Q-8.
 - Pruning and follow-`REVIEW.md` data
   ([L-6](04-learning-loop.md#l-6--pruning)).
 
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Cluster report from the store alone: select, cluster, threshold ([L-4](04-learning-loop.md#l-4--proposing-reviewmd-changes) steps 1–3), each cluster's L-4 step 4 action as a suggestion, check candidates flagged ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check)), missed issues clustered by place; `review-bot learn report` as JSON (`kind: "learn"`) and Markdown | A fixture store gives the expected clusters; only maintainers' replies count towards the 3-PR threshold ([L-8](04-learning-loop.md#l-8--guardrails)); the same store gives the same bytes; reply text is inert (H-51) |
+| 2 | Per-`REVIEW.md`-line data ([L-6](04-learning-loop.md#l-6--pruning), E-3): citations and outcome mix per line, lines not cited in a long window, citations that match no line, a spot-check sample of reviews and the lines they applied | A fixture `REVIEW.md` and store give each line's counts; a line cited outside the window, or in a section that never yields findings, is no prune candidate |
+| 3 | The report issue and the learn workflow ([L-1](04-learning-loop.md#l-1--shape-of-the-loop), L-8): the learn report and the Loop A report posted to one issue per reviewed repository, labelled `agent/review-learn`, in the reports repository; learn PRs' acceptance measured; action command `learn`; kill switch | A fake GitHub sees the issue created once and then edited in place; the workflow's jobs have exactly their C-5 permissions, the container never holds a write token for a reviewed repository, and the job is off by a variable |
+| 4 | Drafting with the optional `learner` role (L-4 steps 4–5): one `submit_proposal` per cluster, the edit applied to `REVIEW.md` by code, the proposal stored | With the scripted model a cluster gives a stored proposal whose edit applies; an edit that does not apply, or is too large, is refused; without a `learner` role nothing is drafted |
+| 5 | Validation by replay (L-4 step 6): the source PRs as an eval corpus, baseline and edited `REVIEW.md` as variants, through `review-bot eval`'s replay; a mechanical verdict; the eval report attached | On a fixture corpus with the scripted model, a "Don't flag" proposal passes when the unwanted findings go and no `fixed` one is lost, and fails otherwise; a "Focus on" proposal passes only when the missed issue is found |
+| 6 | Learn PRs (L-4 step 7, L-8): a validated proposal becomes a PR on an `agent/review-learn/*` branch with the evidence and replay report; review budget, no duplicates, report-only by default | A fake GitHub: at most the budget of open learn PRs; a proposal already open, merged or closed unmerged is not proposed again; a `REVIEW.md` changed since drafting is not overwritten; nothing is opened unless PRs are switched on |
+
+Steps 1 to 6 implemented 2026-12-01 (branch `claude/r5-learning-e9f8e8`),
+tested with fakes and pi's scripted provider only. `review-bot learn` has
+five subcommands: `report` (steps 1–3, the clusters; with `--review-md` or
+`--from-github` also L-6's per-line data and the learn PRs' acceptance),
+`publish` (the report issue), `draft` (the optional `learner`), `validate`
+(the replay) and `propose` (the PRs). `workflows/review-bot-learn.yml`,
+for the reports repository, runs the report weekly, commits it under
+`review-bot-learn/`, posts one issue per reviewed repository from a job
+with only `issues: write`, and opens learn PRs only with
+`REVIEW_BOT_LEARN_PRS=on`. The choices are Q-45 to Q-57 and the "As
+built" notes in [04-learning-loop.md](04-learning-loop.md). Not built:
+drafting and validation in the workflow (both run a model, validation on
+PR content: they run where `eval` runs, Q-54); the learner merging or
+splitting clusters; teaching comments (`rule:`) and escaped bugs as
+signals, which the harvest does not collect; per-area `REVIEW.md` files;
+proposals for `AGENTS.md` or shared guidelines (L-3 levels 4–5); L-5's
+check candidates beyond flagging them (R-6).
+
 Exit: at least one cycle where merged proposals pass E-5 and the `fixed`
 share does not fall.
+
+Status 2026-12-01: the exit is not met and cannot be checked offline. It
+needs a store with real outcomes from the pilot (none yet reach 3 PRs per
+cluster), a `learner` and a reviewer model run for real (`learn draft`,
+`learn validate`), code owners merging a proposal, and the `fixed` share
+of the weeks after the merge from the harvest and the report. Until then
+the learn workflow can run report-only, which needs only the harvested
+store.
 
 ## R-6 — Promotion to checks
 
@@ -490,3 +527,16 @@ until the owner decides otherwise.
 | Q-42 | When is a new finding the bot's own earlier finding raised again ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** its anchor overlaps the current lines of one of the bot's earlier threads, whatever the thread's state, and the tag is the same (or the thread's tag cannot be read). Checked before verification, also against a thread the re-check then finds fixed. Category is not compared, since the marker does not carry it |
 | Q-43 | Who may choose where unverified findings go, and is "drop" a choice ([S-5](03-review-pipeline.md#s-5--verify))? | **As built:** the operator (`settings.json`, flag) and eval variants, not the base branch's YAML; choices `post` (default) and `summary`, no `drop`, since P-7 drops only on proof. A summary-only finding counts as `published` in the record, the metrics and the eval |
 | Q-44 | Should the bot reply "Still open" on every round while its finding stays open, and re-check it with a model each time ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** yes: each round with new commits re-checks every open thread without an outcome reply (one verifier step each, unless the same fingerprint is found again) and replies to each one still open, so a long PR gathers a reply per round. The summary lists them too |
+| Q-45 | What makes findings "the same kind of comment" for L-4's clusters? | **As built:** the same outcome, category, first cited rule (`ruleRefs[0]`, normalized as a heading; later refs are ignored) and location pattern, which is the path's first directory and its kind of file (`pkg/**/*.go`, `pkg/**/*_test.go`, `*.md` at the root). Missed issues by pattern alone. A finer pattern (the full directory) would rarely reach 3 PRs; a `learner` may merge or split groups later ([L-4](04-learning-loop.md#l-4--proposing-reviewmd-changes)) |
+| Q-46 | Which outcomes count towards the 3-PR threshold ([L-8](04-learning-loop.md#l-8--guardrails))? | **As built:** a reply prefix only when a maintainer wrote it (the PR's author included, when a maintainer); a `fixed` whoever decided it (the bot's "Verified fixed", any resolver), since the code change is the evidence; `unlabelled` like a reply. Every missed issue counts: the store does not keep a human thread's author role |
+| Q-47 | Which outcomes does a learn run select: "since the last run" (L-4 step 1) or a window? | **As built:** all of the store, or those decided from `--since`; a weekly job selecting only one week would rarely reach 3 PRs. A proposal is not repeated because of L-8's duplicate check, not because its outcomes were seen before |
+| Q-48 | Which `REVIEW.md` lines may the learn job call prune candidates ([L-6](04-learning-loop.md#l-6--pruning)), and over what window? | **As built:** list items not cited by any published finding in the last 90 days of data (`--prune-days`), except under "Don't flag", "Skip these paths", "Limits", "Needs a human" and "What failure looks like here", whose lines prevent or frame findings and are never cited; none at all while the store's runs are shorter than the window. Report only: no PR deletes a line (owners decide, L-6) |
+| Q-49 | How is a finding's free-text `ruleRefs` entry matched to a `REVIEW.md` line? | **As built:** `<file>: <heading>`, the heading compared like A-5's parsed headings (case, emphasis, punctuation ignored); a trailing number picks the heading's n-th top-level item (`Focus on 1`, `Focus on #1`); 16 or more characters may match the start of an item's text. Other files are counted per file; the rest are listed as unmatched. Only the root `REVIEW.md` |
+| Q-50 | Where does a reviewed repository's learn report issue live, and what happens when people close it? | **As built:** in the reports repository, one per reviewed repository and reviewer, posted by a job with only `issues: write` there; nothing is written to a reviewed repository until learn PRs are switched on. A closed issue is still edited and stays closed. Owners who do not watch the reports repository do not see it; opening it in each reviewed repository would need `issues: write` there |
+| Q-51 | How large may a learner's `REVIEW.md` edit be, and what does it act on? | **As built:** one list item, added at the end of a named section (a new section at the end of the file when none has that name), or one existing item replaced or deleted, named by its text; one line of at most 300 characters. The root `REVIEW.md` only. A merge or split of clusters by the learner (L-4 step 2) is not built |
+| Q-52 | How is the `learner` configured, and when is a cluster drafted again? | **As built:** by `learn draft --model` (or `--script`), not `reviewBot.roles` in `settings.json`; at most 3 drafts per run and 0.50 USD per draft by default. A cluster with a stored proposal is not drafted again unless the stored one was `refused` (no valid edit: a timeout, no submission); a `declined` one (the learner saw no change to make) stays until someone deletes its file |
+| Q-53 | When does a replay validate a learn proposal (L-4 step 6)? | **As built:** a "Don't flag" kind passes only if the edited `REVIEW.md` produces none of the cluster's findings in any reviewed run (same fingerprint or overlapping lines; a demotion may leave a Nit) while the baseline produced at least one, and no `fixed` finding of the same runs that the baseline found is lost; a "Focus on" passes when each missed issue is found in more than half the candidate's runs. Nothing to compare (the baseline produced none, no lines, no reviewed run) is `inconclusive`, which is not a pass. Missed issues are compared at the human comment's lines |
+| Q-54 | Where does validation by replay run? | **As built:** on a workstation (or a job the owner builds like the review job), with `learn validate`, as `eval` does; not in the learn workflow, because a replay runs the pipeline on PR content with a model key and must never share a job with a token that can write. The proposal file with its verdict is then committed to the reports repository. Cases are the source PRs at the reviewed head, their base resolved through `gh` |
+| Q-55 | What keeps a learn proposal from coming back, and what is the review budget ([L-8](04-learning-loop.md#l-8--guardrails))? | **As built:** a hidden marker with the cluster's id in the PR body; any `agent/review-learn` PR or issue carrying it, open, merged or closed, whoever wrote it, stops the proposal for good (so a person can veto one with a labelled issue). A cluster whose findings change keeps its id. The budget is 2 open learn PRs of the bot per repository (`--max-open`, `REVIEW_BOT_LEARN_MAX_OPEN`); the rest wait for the next run |
+| Q-56 | Which proposals may become PRs? | **As built:** only drafted ones whose replay passed with a real model, against the same `REVIEW.md` the default branch has now; `inconclusive`, `fail` and scripted replays never. The validation runs on a workstation and its proposal file is committed to the reports repository, where the `propose` job reads it (Q-54) |
+| Q-57 | How is the learn App's `contents: write` kept to `agent/*` branches (C-5, L-8)? | **As built:** by the code only: it pushes nothing but `agent/review-learn/<id>` and updates `REVIEW.md` there from the blob it read. An installation token cannot be limited to branches, so an owner who wants it enforced adds a ruleset protecting the default branch from the App |

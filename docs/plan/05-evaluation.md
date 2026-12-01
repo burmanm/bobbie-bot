@@ -182,6 +182,10 @@ with the review process follow `review-metrics`'s definitions
   ([L-4](04-learning-loop.md#l-4--proposing-reviewmd-changes) step 6), owners
   editing `REVIEW.md` by hand, and model migrations.
 
+  As built (R-5 step 5): `review-bot learn validate` builds the corpus and
+  the two variants from a learn proposal and calls the same replay
+  (`src/learn/validate.ts`).
+
 For testing the pipeline's own logic, pi's scripted model provider feeds
 canned tool calls through the real SDK step, extension and guard. That
 proves execution behaviour, not review quality, and is never used to

@@ -187,6 +187,27 @@ fetch_knowledge() {
   done <<< "${RB_KNOWLEDGE_GUIDELINES:-}"
 }
 need_pr() { [[ "$1" =~ ^[1-9][0-9]*$ ]] || fail "pr must be a PR number"; }
+# A directory in the workspace given as an input (store-dir, out-dir):
+# relative, no . or .. segments, not a symlink. Prints its absolute path.
+# With "new", it is made when missing; otherwise it must exist.
+workspace_dir() {
+  local input="$1" dir="$2" mode="${3:-new}"
+  [[ "$dir" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ! "/$dir/" =~ /\.\.?/ ]] || fail "$input must be a relative directory in the workspace: $dir"
+  if [[ "$mode" == new ]]; then mkdir -p "$dir"; else [[ -d "$dir" ]] || fail "$input $dir does not exist"; fi
+  [[ ! -L "$dir" ]] || fail "$input must not be a symlink"
+  (cd "$dir" && pwd -P)
+}
+# `repos` (space- or newline-separated owner/name), else `repo`, as --repo flags.
+repo_flags() {
+  local r list
+  read -r -a list <<<"$(tr '\n' ' ' <<<"${RB_REPOS:-}")"
+  if [[ ${#list[@]} -eq 0 ]]; then list=("$repo"); fi
+  for r in "${list[@]}"; do
+    [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || fail "invalid repository in repos: $r"
+    args+=(--repo "$r")
+  done
+  repo_count=${#list[@]}
+}
 # Multi-line `role=value` inputs, one flag per non-empty line.
 role_lines() {
   local flag="$1" pattern="$2" text="$3" line
@@ -385,20 +406,11 @@ case "$cmd" in
     # (actions: read, pull-requests: read) and writes the store directory.
     # Only that directory is mounted; the reports repository's token never
     # enters the container (the workflow commits and pushes after this step).
-    store="${RB_STORE_DIR:-}"
-    [[ "$store" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ && ! "/$store/" =~ /\.\.?/ ]] || fail "store-dir must be a relative directory in the workspace: $store"
-    mkdir -p "$store"
-    [[ ! -L "$store" ]] || fail "store-dir must not be a symlink"
-    store="$(cd "$store" && pwd -P)"
+    store="$(workspace_dir store-dir "${RB_STORE_DIR:-}")" || exit 2
     workflow="${RB_WORKFLOW:-.github/workflows/review-bot.yml}"
     [[ "$workflow" =~ ^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$ ]] || fail "invalid workflow: $workflow"
     args=(harvest --store /store --name "$name" --workflow "$workflow")
-    read -r -a repos <<<"$(tr '\n' ' ' <<<"${RB_REPOS:-}")"
-    if [[ ${#repos[@]} -eq 0 ]]; then repos=("$repo"); fi
-    for r in "${repos[@]}"; do
-      [[ "$r" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || fail "invalid repository in repos: $r"
-      args+=(--repo "$r")
-    done
+    repo_flags
     if [[ -n "${RB_SINCE:-}" ]]; then
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] || fail "since must be an ISO time in UTC, e.g. 2026-11-01T00:00:00Z"
       args+=(--since "$RB_SINCE")
@@ -408,11 +420,53 @@ case "$cmd" in
       args+=(--human-label "$RB_HUMAN_LABEL")
     fi
     if [[ -n "${RB_PR:-}" ]]; then
-      [[ ${#repos[@]} -eq 1 ]] || fail "pr needs exactly one repository"
+      [[ $repo_count -eq 1 ]] || fail "pr needs exactly one repository"
       need_pr "$RB_PR"; args+=(--pr "$RB_PR")
     fi
     docker_args+=(-e GH_TOKEN -v "$store:/store")
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
+    ;;
+
+  learn)
+    # The learn job's report (R-5; L-4 steps 1-3, L-6, L-8): the store,
+    # mounted read-only, and with GH_TOKEN (contents: read, issues: read on
+    # the reviewed repositories) each one's REVIEW.md and learn PRs. Writes
+    # only the out directory. No model, no write token (C-5).
+    store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
+    out="$(workspace_dir out-dir "${RB_OUT_DIR:-}")" || exit 2
+    args=(learn report --store /store --name "$name" --from-github --out /out)
+    repo_flags
+    if [[ -n "${RB_SINCE:-}" ]]; then
+      [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z)?$ ]] || fail "since must be a date or an ISO time in UTC"
+      args+=(--since "$RB_SINCE")
+    fi
+    docker_args+=(-e GH_TOKEN -v "$store:/store:ro" -v "$out:/out")
+    untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
+    ;;
+
+  learn-propose)
+    # Learn PRs (R-5 step 6, L-4 step 7, L-8): with GH_TOKEN, an App token
+    # with contents: write, pull-requests: write and issues: write on the
+    # reviewed repositories, open a PR from agent/review-learn/<id> for each
+    # validated proposal in the store (mounted read-only). No model.
+    store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
+    args=(learn propose --store /store --name "$name")
+    repo_flags
+    if [[ -n "${RB_MAX_OPEN:-}" ]]; then
+      [[ "$RB_MAX_OPEN" =~ ^[0-9]{1,2}$ ]] || fail "invalid max-open: $RB_MAX_OPEN"
+      args+=(--max-open "$RB_MAX_OPEN")
+    fi
+    docker_args+=(-e GH_TOKEN -v "$store:/store:ro")
+    untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
+    ;;
+
+  learn-publish)
+    # Posts each repository's report issue (L-1) in this repository (repo)
+    # with GH_TOKEN (issues: write here, nothing on the reviewed ones). The
+    # out directory from the learn step is mounted read-only.
+    out="$(workspace_dir out-dir "${RB_OUT_DIR:-}" existing)" || exit 2
+    docker_args+=(-e GH_TOKEN -v "$out:/out:ro")
+    untrusted docker "${docker_args[@]}" "$image" learn publish --dir /out --issue-repo "$repo" --name "$name"
     ;;
 
   *)

@@ -32,6 +32,15 @@ Two scheduled jobs, both offline ([D-9](README.md#key-decisions)):
   and is optional ([L-4](#l-4--proposing-reviewmd-changes)). Its only
   outputs are that report and pull requests ([P-6](README.md#principles)).
 
+As built (R-5 step 3): the learn job's report runs weekly from the
+reports repository (`workflows/review-bot-learn.yml`). The report issue of
+each reviewed repository lives in the reports repository, one per
+repository and reviewer, found by a hidden marker on a Bot-authored issue
+labelled `agent/review-learn`, and edited in place
+([Q-50](07-roadmap.md#open)). It carries the learn report, the learn PRs'
+acceptance (L-8) and the Loop A report; the same files are committed under
+`review-bot-learn/` as the exported data.
+
 Both are **maintenance agents** in the sense of RP `04-maintenance-agents.md`
 and follow its rules ([L-8](#l-8--guardrails)). The learn job is the
 reviewer-side sibling of RP's *agent-context tuner* (2.2): the tuner asks
@@ -147,6 +156,71 @@ does not configure one stops after step 3.
 7. **Open a PR** with the edit, the evidence ("seen in #12, #15 and #19"),
    and the replay report. Code owners of `REVIEW.md` approve.
 
+As built (R-5 step 1, `src/core/learn.ts`, `review-bot learn report`):
+steps 1–3 from the store's outcome and metrics records alone, as JSON
+(`kind: "learn"`) and inert Markdown, the same store giving the same bytes.
+*Select*: outcomes decided at or after `--since` (default: all), and the
+missed issues of PRs that ended from then on; open threads and open PRs are
+left out. *Cluster*: same outcome, category, first cited rule (`ruleRefs[0]`,
+normalized as a heading) and location pattern, the path's first directory
+and kind of file (`pkg/**/*.go`, `pkg/**/*_test.go`); missed issues by
+pattern alone ([Q-45](07-roadmap.md#open)). *Threshold*: 3 PRs of findings
+that count: a reply only when a maintainer wrote it, a `fixed` whoever
+decided it, every missed issue ([Q-46](07-roadmap.md#open)). Each cluster
+carries step 4's action as a suggestion; a `fixed` cluster that is mostly
+mechanizable in a group (same category, rule and pattern) that is mostly
+`fixed` is flagged as an L-5 check candidate. A cluster's id is a hash of
+its key, so the same cluster has the same id in every run.
+
+As built (R-5 step 4, `src/learn/draft.ts`, `review-bot learn draft`):
+steps 4–5 for each cluster at the threshold whose action is a `REVIEW.md`
+line (not check candidates, which are R-6). One `learner` step per
+cluster, with the system prompt `pi-review/prompts/learn-proposal.md`, no
+read or query tools and an empty read root; the cluster (replies as JSON)
+and the default branch's `REVIEW.md` are in its prompt, fenced as data. It
+calls `submit_proposal` with one list item to add, replace or delete, or
+`none`. Code applies the edit (`src/core/learn-proposal.ts`); one that
+does not apply goes back to the model as the tool's error. The new text is
+one line of at most 300 characters, with no heading, fence, HTML comment,
+control, bidi or zero-width character. The proposal (`drafted`,
+`declined` or `refused`) is stored as
+`learn/proposals/<cluster id>.json` with the evidence, the `REVIEW.md`
+SHA-256 it was drafted against and the step's usage. A cluster with a
+stored proposal is not drafted again, unless it was refused
+([Q-51](07-roadmap.md#open), [Q-52](07-roadmap.md#open)).
+
+As built (R-5 step 5, `src/core/learn-validate.ts`, `src/learn/validate.ts`,
+`review-bot learn validate`): step 6 as an eval. Each source PR is a case
+at the head of the run that published the cluster's findings there (for
+missed issues, the PR's newest run with a review), its base the merge base
+of that run's base and head. The cluster's findings are the *unwanted*
+ones (labelled `wrong` in the corpus), the same run's `fixed` findings are
+expected issues to *keep*, and missed issues with lines are expected
+issues to *find*. Variant `baseline` has the current `AGENTS.md`,
+`REVIEW.md` and `.review/` files, `candidate` the same with the edit; the
+models come from a variants file. Verdict over the reviewed runs: `fail`
+when the candidate still produces an unwanted finding in any run (for a
+demotion, as more than a Nit), loses a kept finding the baseline
+produced, or finds a missed issue in no more than half its runs;
+`inconclusive` when there is nothing to compare; else `pass`
+([Q-53](07-roadmap.md#open)). The verdict is stored in the proposal; the
+corpus, the eval report (E-5) and the verdict are written as files.
+Validation runs where `eval` runs, not in the learn workflow
+([Q-54](07-roadmap.md#open)).
+
+As built (R-5 step 6, `src/learn/propose.ts`, `review-bot learn propose`,
+the learn workflow's `propose` job): step 7. A proposal whose replay
+passed with a real model (a scripted replay is no evidence, E-4) becomes a
+PR from `agent/review-learn/<id>` to the default branch, labelled
+`agent/review-learn`. The branch is made at the default branch's head and
+gets one commit that changes `REVIEW.md` from the blob that was read; the
+PR body has the edit, the learner's rationale, the evidence with links to
+the threads, and the replay's verdict per source PR, all model and reply
+text inert. No PR when `REVIEW.md` changed since drafting, when a
+labelled PR or issue already carries the proposal's marker (open, merged
+or closed), or over the review budget ([Q-55](07-roadmap.md#open),
+[Q-56](07-roadmap.md#open)).
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in
@@ -197,6 +271,23 @@ been cited in a long window. Owners decide.
 It also supplies RP D5's spot-check ("does the reviewer follow
 `REVIEW.md`?") with a sample of reviews and the lines they applied.
 
+As built (R-5 step 2, `src/core/learn-rules.ts`, `learn report
+--review-md`): the lines are `REVIEW.md`'s headings and the top-level list
+items under each, numbered per heading (`Focus on 1`), as the method skill
+cites them. A citation is a published finding's `ruleRefs` entry, matched
+to a heading, a heading and item number, or the start of an item's text;
+citations of other files are counted per file, and citations that match no
+line are listed ([Q-49](07-roadmap.md#open)). Per line: citations, those in
+the window, PRs, the outcome mix and the last citation, timed by the run
+that published the finding. Prune candidates are items not cited in the
+window (90 days to the newest data), outside the sections that prevent or
+frame findings ("Don't flag", "Skip these paths", "Limits", "Needs a
+human", "What failure looks like here"), and only once the store's runs
+reach back to the window's start ([Q-48](07-roadmap.md#open)). Items marked
+`(CI)` are listed (L-3). The spot-check is the newest five runs in the
+window that published, with the lines their findings cited. Only the root
+`REVIEW.md`; per-area files (A-5) are not covered yet.
+
 ## L-7 — Teaching and interviewing, outside the bot
 
 A separate activity from the bot, and deliberately so. The expected setup
@@ -231,6 +322,15 @@ What the bot owes this activity:
 ## L-8 — Guardrails
 
 From RP `04-maintenance-agents.md` §1, applied to harvest and learn:
+
+As built (R-5 steps 3 and 6): *report-only start*: learn PRs need
+`REVIEW_BOT_LEARN_PRS=on`; *review budget*: `--max-open` (default 2) of the
+bot's open learn PRs per repository, the rest waiting; *no duplicates*: a
+hidden marker per proposal on its PR, checked against every labelled PR
+and issue; *kill switch*: `REVIEW_BOT_LEARN=off` stops every job;
+*measured*: merged against closed unmerged in the report, flagged below
+50 %; *least privilege*: the code writes only `agent/review-learn/<id>`
+branches, which the App token itself cannot enforce ([Q-57](07-roadmap.md#open)).
 
 - **Report-only start.** The learn job first runs for a few cycles writing
   only its report issue. It opens PRs once its owner trusts the proposals.

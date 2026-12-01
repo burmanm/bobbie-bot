@@ -9,7 +9,7 @@ cannot be confused.
 | `command/` | The `/review-bot` command: runs the same review as `review-bot review`, with the same options (`src/cli/review.ts`) | everything |
 | `extension/` | Tools and guard loaded into each role session by the pipeline | `core` |
 | `skills/review-method/` | The method (S-4) | — |
-| `prompts/` | Step prompts | — |
+| `prompts/` | Step prompts: the verifier and re-check, and the learn job's `learner` (`learn-proposal.md`, R-5) | — |
 
 The package works from this repository's checkout: the command imports
 `../src` and its dependencies resolve from the repository's `node_modules`.

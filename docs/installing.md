@@ -546,6 +546,134 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### The learn report
+
+`review-bot learn report` is the learn job's deterministic part (L-4 steps
+1–3): it clusters the store's finding outcomes by outcome, category, cited
+`REVIEW.md` rule and place (first directory and kind of file), and missed
+issues by place, and says for each cluster what L-4 would propose (a "Don't
+flag" or "Focus on" line, demoting to Nit, or a deterministic check). Like
+`report`, it reads only the store: no token, no network.
+
+```bash
+node src/cli/main.ts learn report --store ~/review-store --repo k8ssandra/cass-operator > learn.md
+node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --format json
+```
+
+- A cluster counts when it spans at least `--min-prs` PRs (default 3).
+  Only maintainers' replies count; contributors' are listed as not counted
+  (L-8). A `fixed` counts whoever decided it.
+- `--server-url` (default `GITHUB_SERVER_URL`, else `https://github.com`)
+  is used for links to the PRs and threads.
+- With `--review-md` (a copy of the repository's `REVIEW.md` from its
+  default branch; `owner/name=<file>` when several repositories are in the
+  report) it adds L-6's data: per line, how often findings cited it and
+  their outcomes, lines not cited in `--prune-days` (default 90) as prune
+  candidates, citations that match no line, and a spot-check of the newest
+  reviews with the lines they applied. Owners decide what to prune.
+- Suggested actions are only suggestions: the report proposes nothing by
+  itself. Reply reasons and paths are shown as inert code (H-51).
+
+### The learn workflow (R-5)
+
+`workflows/review-bot-learn.yml` goes into the reports repository, as
+`.github/workflows/review-bot-learn.yml`. It runs weekly and by hand (with
+optional `repos` and `since` inputs) over the repositories the harvest
+lists. For each one it runs `learn report --from-github`, commits the
+result to `review-bot-learn/<owner>/<repo>/<name>/` (`learn.json`,
+`learn.md`, the Loop A `report.json`, and `issue.md`), and posts
+`issue.md` as that repository's **report issue in the reports
+repository**, labelled `agent/review-learn`: created once, then edited in
+place. An issue people closed is edited but stays closed. It opens no PR.
+
+1. Install a GitHub App on the reviewed repositories with **Contents:
+   read** and **Issues: read** (the job reads `REVIEW.md` from each
+   default branch and lists the `agent/review-learn` PRs, to measure their
+   acceptance, L-8). The token it asks for has only those.
+2. Set, in the reports repository:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `REVIEW_BOT_HARVEST_REPOS` | variable | The repositories, as for the harvest (or the `repos` input) |
+| `REVIEW_BOT_LEARN_APP_ID` | variable | The App from step 1 |
+| `REVIEW_BOT_LEARN_APP_PRIVATE_KEY` | secret | Its private key |
+| `REVIEW_BOT_LEARN` | variable | `off` stops the job (L-8) |
+| `REVIEW_BOT_NAME`, `REVIEW_BOT_IMAGE` | variable | As in the review workflow |
+
+The App token reaches only the `report` job's container, which mounts the
+store read-only and writes only its output directory. The reports
+repository's `GITHUB_TOKEN` is used with `contents: write` by the checkout
+and push of that job, and with only `issues: write` by the separate
+`publish` job, whose container posts the issues. No token can write to a
+reviewed repository.
+
+**Learn PRs** (L-4 step 7) are off until the owner trusts the proposals
+(L-8 "report-only start"). Set `REVIEW_BOT_LEARN_PRS=on` and give the App
+**Contents: write**, **Pull requests: write** and **Issues: write**; the
+workflow's `propose` job then opens a PR from `agent/review-learn/<id>` for
+each proposal in the store that a replay validated (`learn validate`,
+below), at most `REVIEW_BOT_LEARN_MAX_OPEN` (default 2) open at a time.
+Close a learn PR to reject it: it is not proposed again. The token cannot
+be limited to `agent/*` branches; protect the default branch with a
+ruleset if the App must never write it (Q-57). The App opens the PR, so the
+repository's CI runs on it (C-5).
+
+Run the same report on a workstation with a user's token (it only reads):
+
+```bash
+GH_TOKEN=$(gh auth token) node src/cli/main.ts learn report --store ~/review-store \
+  --repo k8ssandra/cass-operator --from-github --out ~/learn-out
+```
+
+### Drafting `REVIEW.md` edits (optional)
+
+`review-bot learn draft` is L-4's optional model part. For each cluster at
+the threshold whose suggested action is a `REVIEW.md` line, a `learner`
+model proposes one list item to add, replace or delete; the bot checks
+that it applies and stores it in the store as
+`<owner>/<repo>/<name>/learn/proposals/<cluster id>.json`. It reads the
+repository's `REVIEW.md` from a file or, with `--from-github`, from the
+default branch (read-only, a user's token works).
+
+```bash
+node src/cli/main.ts learn draft --store ~/review-store --repo k8ssandra/cass-operator \
+  --review-md ~/src/cass-operator/REVIEW.md --model openrouter/<model id> --max-drafts 2
+```
+
+- There is no default model (P-4). `--agent-dir` adds an operator's
+  `models.json` providers; the key comes from the environment, as for a
+  review. Each draft is capped at `--max-cost` (default 0.50 USD).
+- The learner gets the cluster and `REVIEW.md` in its prompt and no tools
+  but `submit_proposal`. Reply text is untrusted data to it.
+- A drafted proposal is only a file. Validation by replay and a PR are the
+  next steps; the model never decides what is merged (Q-7).
+
+### Validating a proposal by replay
+
+`review-bot learn validate` replays a drafted proposal's source PRs (L-4
+step 6) the way `review-bot eval` replays a corpus
+([running-eval.md](running-eval.md)): `baseline` with the repository's
+current knowledge, `candidate` with the edited `REVIEW.md`.
+
+```bash
+node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass-operator \
+  --proposal 3f2a9c0d1e7b --knowledge-dir ~/src/cass-operator --variants learn-variants.json \
+  --out ~/learn-validate/3f2a9c0d1e7b --runs 3
+```
+
+- `--knowledge-dir` is a checkout of the default branch (only `AGENTS.md`,
+  `REVIEW.md` and `.review/` are read); its `REVIEW.md` must be the one the
+  proposal was drafted against, else draft again.
+- `--variants` names the models, as for `eval`: one variant for both
+  sides, or two (baseline first). Its `knowledge` for the repository is
+  replaced.
+- The verdict (`pass`, `fail` or `inconclusive`, with reasons) is stored in
+  the proposal; `--out` gets the corpus, the eval report (`eval.md` for the
+  PR's reviewer, E-5) and `validation.json`. Commit the store's proposal
+  file so the learn workflow can open its PR.
+- It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
+  from tokens that can write.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,
@@ -562,6 +690,9 @@ checks out the PR, and nothing from the PR is executed anywhere.
 | `prepare` | **none**, ever (always `GITHUB_TOKEN`) | contents: read | Download the base and head trees as tarballs; run `go mod download` on a copy of the head's `go.mod` | Write to the PR, the repository, the Actions cache or any secret; build, test or `go generate` |
 | `setup` | **none**, and no token | none | Download the packages the agent directory lists (registries, git hosts) with lifecycle scripts off; upload the result | Read the PR or anything from it; post anything; run install scripts |
 | `review` | the model provider key (review step only); the App private key with the App identity | pull-requests: write, checks: write; on private repositories with the history tools also contents: read, issues: read | Post one review, thread replies, resolve its own threads, the check; upload the run record | Push, merge, approve, change labels, read other secrets, write to the repository or storage, run anything from the snapshot |
+| `learn` report (reports repository) | the learn App's private key | its App token: contents: read, issues: read on the listed repositories; the job's `GITHUB_TOKEN`: contents: write on the reports repository, for checkout and push only | Read the store, each repository's `REVIEW.md` and learn PRs; write the report files | Write to a reviewed repository; run a model; run anything from a PR |
+| `learn` publish (reports repository) | none | issues: write on the reports repository | Create and edit its own report issues | Anything else |
+| `learn` propose (reports repository, `REVIEW_BOT_LEARN_PRS=on`) | the learn App's private key | its App token: contents: write, pull-requests: write, issues: write on the listed repositories; the job's `GITHUB_TOKEN`: contents: read | Read the store; create `agent/review-learn/<id>` branches, commit `REVIEW.md` there, open and label learn PRs | Write the default branch (by its code; see Q-57), run a model, run anything from a PR |
 
 ### The review job
 

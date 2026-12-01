@@ -233,6 +233,55 @@ test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-wri
   }
 });
 
+test("learn (R-5): the store read-only, the out directory read-write, GH_TOKEN by name, inputs validated", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "reports", "review-bot"), { recursive: true });
+  const ok = await run(s, { RB_COMMAND: "learn", RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "learn-out", RB_REPOS: "o/a\no/b", RB_SINCE: "2026-09-01" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.ok(flagValues(argv, "-e").includes("GH_TOKEN"));
+  assert.ok(!argv.join(" ").includes("ghs_secret_github_token"));
+  assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "reports", "review-bot")}:/store:ro`, `${join(s.dir, "learn-out")}:/out`]);
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), [
+    "learn", "report", "--store", "/store", "--name", "main", "--from-github", "--out", "/out", "--repo", "o/a", "--repo", "o/b", "--since", "2026-09-01",
+  ]);
+  for (const bad of [
+    { RB_STORE_DIR: "missing", RB_OUT_DIR: "o" },
+    { RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "" },
+    { RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "../x" },
+    { RB_STORE_DIR: "/abs", RB_OUT_DIR: "o" },
+    { RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "o", RB_SINCE: "last week" },
+    { RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "o", RB_REPOS: "o/a ../b" },
+  ]) {
+    assert.equal((await run(s, { RB_COMMAND: "learn", ...bad })).code, 2, JSON.stringify(bad));
+  }
+});
+
+test("learn-propose (R-5): the store read-only, GH_TOKEN by name, no provider key, max-open checked", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "reports", "review-bot"), { recursive: true });
+  const ok = await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_REPOS: "o/a o/b", RB_MAX_OPEN: "1", OPENROUTER_API_KEY: "sk-or-secret" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "reports", "review-bot")}:/store:ro`]);
+  assert.ok(!flagValues(argv, "-e").includes("OPENROUTER_API_KEY"));
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), ["learn", "propose", "--store", "/store", "--name", "main", "--repo", "o/a", "--repo", "o/b", "--max-open", "1"]);
+  assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_MAX_OPEN: "two" })).code, 2);
+  assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "nope" })).code, 2);
+});
+
+test("learn-publish (R-5): the out directory read-only, the issue in repo, nothing else", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "learn-out"), { recursive: true });
+  const ok = await run(s, { RB_COMMAND: "learn-publish", RB_OUT_DIR: "learn-out", RB_REPO: "o/reports" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.deepEqual(flagValues(argv, "-e").filter((e) => e === "GH_TOKEN"), ["GH_TOKEN"]);
+  assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "learn-out")}:/out:ro`]);
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), ["learn", "publish", "--dir", "/out", "--issue-repo", "o/reports", "--name", "main"]);
+  assert.equal((await run(s, { RB_COMMAND: "learn-publish", RB_OUT_DIR: "missing" })).code, 2);
+});
+
 test("gate: CI-wait inputs become flags; --ignore-ci only on a manual dispatch; bad values refused", async () => {
   const s = setup();
   const r = await run(s, { RB_COMMAND: "gate", RB_CI_REQUIRE: "build, lint", RB_CI_ON_FAILURE: "review", RB_CI_TIMEOUT: "3h", RB_IGNORE_CI: "true", GITHUB_EVENT_NAME: "workflow_dispatch" });
