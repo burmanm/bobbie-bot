@@ -280,6 +280,16 @@ clone, whose hits are listed as probable false positives. The line it
 replaces is the cited `REVIEW.md` item ([Q-62](07-roadmap.md#open)).
 Linter configuration and AST rules are not built.
 
+As built (R-6 step 5, `learn propose`): step 5. A ready check proposal
+becomes one PR from `agent/review-learn/<id>` adding the check, its test
+and fixtures and removing the cited line, under L-8's budget (shared with
+`REVIEW.md` proposals, which go first) and its marker rule. The PR does
+not change CI: an App that may edit workflows is a larger privilege than
+the learn job has, so the PR says which command to add, and a code owner
+wires it in before merging ([Q-63](07-roadmap.md#open)). No PR when
+`REVIEW.md` changed since the check was built (if it deletes a line) or
+the check's files already exist.
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an

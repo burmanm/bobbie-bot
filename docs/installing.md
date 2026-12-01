@@ -712,6 +712,13 @@ probable false positives. The proposal, with the cited `REVIEW.md` line to
 delete, is stored as `learn/checks/<id>.json`; commit it to the reports
 repository so the learn workflow can open its PR.
 
+With learn PRs switched on, the workflow's `propose` job opens a PR for
+each ready check proposal too: it adds `.review/checks/<id>/` and removes
+the `REVIEW.md` line the check replaces, within the same budget. The PR
+does not touch CI: add `sh .review/checks/<id>/test.sh && sh
+.review/checks/<id>/check.sh` to the check command and CI (push to the PR's
+branch) before merging, or the line goes with nothing in its place.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

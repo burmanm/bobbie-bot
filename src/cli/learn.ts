@@ -93,7 +93,10 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   or issue already carries it (open, merged or closed: a
                   rejected proposal does not come back), not over
                   --max-open open learn PRs, not when REVIEW.md changed
-                  since drafting (L-8). GH_TOKEN: an App installation token
+                  since drafting (L-8). Ready check proposals (learn checks
+                  --build) become PRs the same way, under the same budget:
+                  the check, its fixtures and test added, the REVIEW.md line
+                  it replaces removed (L-5). GH_TOKEN: an App installation token
                   with contents: write, pull-requests: write, issues: write
                   on the repository (C-5); user tokens are refused
   review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
