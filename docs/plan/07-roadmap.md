@@ -236,8 +236,34 @@ In order, each step one change that passes typecheck and tests:
 | 5 | Validation by replay (L-4 step 6): the source PRs as an eval corpus, baseline and edited `REVIEW.md` as variants, through `review-bot eval`'s replay; a mechanical verdict; the eval report attached | On a fixture corpus with the scripted model, a "Don't flag" proposal passes when the unwanted findings go and no `fixed` one is lost, and fails otherwise; a "Focus on" proposal passes only when the missed issue is found |
 | 6 | Learn PRs (L-4 step 7, L-8): a validated proposal becomes a PR on an `agent/review-learn/*` branch with the evidence and replay report; review budget, no duplicates, report-only by default | A fake GitHub: at most the budget of open learn PRs; a proposal already open, merged or closed unmerged is not proposed again; a `REVIEW.md` changed since drafting is not overwritten; nothing is opened unless PRs are switched on |
 
+Steps 1 to 6 implemented 2026-12-01 (branch `claude/r5-learning-e9f8e8`),
+tested with fakes and pi's scripted provider only. `review-bot learn` has
+five subcommands: `report` (steps 1–3, the clusters; with `--review-md` or
+`--from-github` also L-6's per-line data and the learn PRs' acceptance),
+`publish` (the report issue), `draft` (the optional `learner`), `validate`
+(the replay) and `propose` (the PRs). `workflows/review-bot-learn.yml`,
+for the reports repository, runs the report weekly, commits it under
+`review-bot-learn/`, posts one issue per reviewed repository from a job
+with only `issues: write`, and opens learn PRs only with
+`REVIEW_BOT_LEARN_PRS=on`. The choices are Q-45 to Q-57 and the "As
+built" notes in [04-learning-loop.md](04-learning-loop.md). Not built:
+drafting and validation in the workflow (both run a model, validation on
+PR content: they run where `eval` runs, Q-54); the learner merging or
+splitting clusters; teaching comments (`rule:`) and escaped bugs as
+signals, which the harvest does not collect; per-area `REVIEW.md` files;
+proposals for `AGENTS.md` or shared guidelines (L-3 levels 4–5); L-5's
+check candidates beyond flagging them (R-6).
+
 Exit: at least one cycle where merged proposals pass E-5 and the `fixed`
 share does not fall.
+
+Status 2026-12-01: the exit is not met and cannot be checked offline. It
+needs a store with real outcomes from the pilot (none yet reach 3 PRs per
+cluster), a `learner` and a reviewer model run for real (`learn draft`,
+`learn validate`), code owners merging a proposal, and the `fixed` share
+of the weeks after the merge from the harvest and the report. Until then
+the learn workflow can run report-only, which needs only the harvested
+store.
 
 ## R-6 — Promotion to checks
 
