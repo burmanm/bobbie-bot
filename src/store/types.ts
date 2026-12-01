@@ -1,7 +1,8 @@
 /**
  * The `Store` interface (A-2, A-7): durable run records, outcomes and, from
- * R-3 step 3, per-PR metrics records. Written only by the harvest job, never
- * by the review job (D-13). Implementations: a directory that is the working
+ * R-3 step 3, per-PR metrics records, written only by the harvest job; from
+ * R-5, the learn job's proposals, written only by the learn job. Never
+ * written by the review job (D-13). Implementations: a directory that is the working
  * tree of a reports repository (default), object storage later.
  *
  * One store holds one reviewer's data (`ai-review/<name>`, C-2): a second
@@ -11,7 +12,7 @@
  * so a harvest can be repeated and a reports repository gets no empty commits.
  */
 import { Type, type Static } from "typebox";
-import type { PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
+import type { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
 
 export const HARVEST_STATE_SCHEMA_VERSION = 1;
 
@@ -55,6 +56,11 @@ export interface Store {
   listRepos(): Promise<string[]>;
   getHarvestState(repo: string): Promise<HarvestState | undefined>;
   putHarvestState(repo: string, state: HarvestState): Promise<PutResult>;
+  /** The learn job's proposals (R-5, L-4), one per cluster id; written by the learn job, not the harvest. */
+  putProposal(proposal: LearnProposal): Promise<PutResult>;
+  getProposal(repo: string, id: string): Promise<LearnProposal | undefined>;
+  /** By id. */
+  listProposals(repo: string): Promise<LearnProposal[]>;
 }
 
 export class StoreError extends Error {

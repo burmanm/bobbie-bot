@@ -196,3 +196,39 @@ test("publish: usage errors, and nothing to publish", async () => {
     assert.match(c.err.join(""), /no issue\.md/);
   });
 });
+
+test("draft: with a scripted learner, proposals go into the store; a second run drafts nothing new; usage errors", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  await withLearnStore(async (root, store) => {
+    const md = join(root, "REVIEW.md");
+    await writeFile(md, "## Focus on\n\n1. Nil maps.\n\n## Don't flag\n\n- Style.\n");
+    const script = join(root, "script.json");
+    await writeFile(
+      script,
+      JSON.stringify({ learner: [{ toolCalls: [{ name: "submit_proposal", arguments: { op: "add", section: "Don't flag", text: "Per-request caches.", rationale: "Three maintainers." } }] }] }),
+    );
+    const c = io();
+    assert.equal(await runLearnCommand(["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script], c.io, { env: {} }), 0, c.err.join(""));
+    const out = JSON.parse(c.out.join("")) as { stored: Array<{ id: string; status: string }> };
+    assert.deepEqual(out.stored.map((s) => s.status), ["drafted"]);
+    const [p] = await store.listProposals("o/r");
+    assert.deepEqual(p!.edit, { op: "add", section: "Don't flag", text: "Per-request caches." });
+    assert.deepEqual(p!.cluster.prs, [1, 2, 3]);
+
+    const again = io();
+    assert.equal(await runLearnCommand(["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script], again.io, { env: {} }), 0);
+    assert.deepEqual((JSON.parse(again.out.join("")) as { stored: unknown[] }).stored, []);
+
+    for (const args of [
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md],
+      ["draft", "--store", root, "--repo", "o/r", "--script", script],
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--from-github", "--script", script],
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--model", "nomodel"],
+      ["draft", "--store", root, "--review-md", md, "--script", script],
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script, "--max-cost", "0"],
+    ]) {
+      const u = io();
+      assert.equal(await runLearnCommand(args, u.io, { env: {} }), 2, args.join(" "));
+    }
+  });
+});

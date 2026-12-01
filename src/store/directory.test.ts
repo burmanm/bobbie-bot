@@ -186,3 +186,35 @@ test("listRepos: the repositories with this reviewer's data, sorted; other files
     assert.deepEqual(await s.listRepos(), ["a/c", "z/b"]);
   });
 });
+
+test("learn proposals (R-5): one file per cluster id, idempotent, checked; ids that are not 12 hex are refused", async () => {
+  const { PROPOSAL_SCHEMA_VERSION } = await import("../core/index.ts");
+  const p = {
+    tool: "review-bot" as const,
+    toolVersion: "0.0.0",
+    repo: "o/r",
+    generatedAt: "2026-11-30T00:00:00.000Z",
+    kind: "learn-proposal" as const,
+    schemaVersion: PROPOSAL_SCHEMA_VERSION,
+    name: "main",
+    id: "0123456789ab",
+    action: "dont-flag" as const,
+    cluster: { kind: "outcomes" as const, pattern: "pkg/**/*.go", prs: [1, 2, 3], findings: [], missed: [] },
+    reviewMd: { sha256: "a".repeat(64) },
+    status: "declined" as const,
+    learner: { model: "scripted/learner", servedModels: [], costUsd: 0, usageComplete: true, outcome: "ok" },
+  };
+  await withStore(async (s, root) => {
+    assert.equal((await s.putProposal(p)).changed, true);
+    assert.equal((await s.putProposal(p)).changed, false);
+    assert.deepEqual(await s.listProposals("o/r"), [p]);
+    assert.deepEqual(await s.getProposal("o/r", p.id), p);
+    assert.equal(await s.getProposal("o/r", "ba9876543210"), undefined);
+    assert.ok((await readdir(join(root, "o", "r", "main", "learn", "proposals"))).includes(`${p.id}.json`));
+    await assert.rejects(s.putProposal({ ...p, id: "../../x" }), StoreError);
+    await assert.rejects(s.getProposal("o/r", "../x"), /invalid proposal id/);
+    await assert.rejects(s.putProposal({ ...p, status: "merged" as never }), /not a valid proposal/);
+    await writeFile(join(root, "o", "r", "main", "learn", "proposals", "ba9876543210.json"), "{}");
+    await assert.rejects(s.listProposals("o/r"), /not a valid proposal/);
+  });
+});

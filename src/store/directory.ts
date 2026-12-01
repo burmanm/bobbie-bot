@@ -7,6 +7,7 @@
  *   <root>/<owner>/<repo>/<name>/outcomes/pr-<N>.json
  *   <root>/<owner>/<repo>/<name>/metrics/pr-<N>.json
  *   <root>/<owner>/<repo>/<name>/harvest.json
+ *   <root>/<owner>/<repo>/<name>/learn/proposals/<id>.json   (R-5, L-4)
  *
  * `<name>` is the reviewer's, as in its check run `ai-review/<name>`.
  *
@@ -23,7 +24,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
+import { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
 import { HarvestState, type PutResult, type Store, StoreError } from "./types.ts";
 
 /** A reviewer name, as action/run.sh accepts it. */
@@ -34,6 +35,8 @@ const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const RUN_FILE_RE = /^([A-Za-z0-9][A-Za-z0-9._-]{0,99})-([0-9a-f]{12})\.json$/;
 const PR_DIR_RE = /^pr-([1-9][0-9]{0,9})$/;
 const PR_FILE_RE = /^pr-([1-9][0-9]{0,9})\.json$/;
+const PROPOSAL_ID_RE = /^[0-9a-f]{12}$/;
+const PROPOSAL_FILE_RE = /^([0-9a-f]{12})\.json$/;
 
 export function repoPath(repo: string): string[] {
   const [owner, name, ...rest] = repo.split("/");
@@ -236,5 +239,39 @@ export class DirectoryStore implements Store {
     await mkdir(dir, { recursive: true });
     await writeAtomic(path, text);
     return { path, changed: true };
+  }
+
+  private proposalPath(repo: string, id: string): string {
+    if (!PROPOSAL_ID_RE.test(id)) throw new StoreError(`invalid proposal id: ${JSON.stringify(id)}`);
+    return join(this.repoDir(repo), "learn", "proposals", `${id}.json`);
+  }
+
+  async putProposal(proposal: LearnProposal): Promise<PutResult> {
+    if (!Value.Check(LearnProposal, proposal)) throw new StoreError(`not a valid proposal: ${errorsOf(LearnProposal, proposal)}`);
+    const path = this.proposalPath(proposal.repo, proposal.id);
+    const text = storedJson(proposal);
+    if ((await readFile(path, "utf8").catch(() => undefined)) === text) return { path, changed: false };
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeAtomic(path, text);
+    return { path, changed: true };
+  }
+
+  async getProposal(repo: string, id: string): Promise<LearnProposal | undefined> {
+    const path = this.proposalPath(repo, id);
+    const value = await readJson(path);
+    if (value === undefined) return undefined;
+    if (!Value.Check(LearnProposal, value)) throw new StoreError(`${path}: not a valid proposal: ${errorsOf(LearnProposal, value)}`);
+    return value;
+  }
+
+  async listProposals(repo: string): Promise<LearnProposal[]> {
+    const out: LearnProposal[] = [];
+    for (const f of await listDir(join(this.repoDir(repo), "learn", "proposals"))) {
+      const id = PROPOSAL_FILE_RE.exec(f)?.[1];
+      if (id === undefined) continue;
+      const p = await this.getProposal(repo, id);
+      if (p !== undefined) out.push(p);
+    }
+    return out;
   }
 }

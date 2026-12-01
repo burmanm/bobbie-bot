@@ -614,6 +614,29 @@ GH_TOKEN=$(gh auth token) node src/cli/main.ts learn report --store ~/review-sto
   --repo k8ssandra/cass-operator --from-github --out ~/learn-out
 ```
 
+### Drafting `REVIEW.md` edits (optional)
+
+`review-bot learn draft` is L-4's optional model part. For each cluster at
+the threshold whose suggested action is a `REVIEW.md` line, a `learner`
+model proposes one list item to add, replace or delete; the bot checks
+that it applies and stores it in the store as
+`<owner>/<repo>/<name>/learn/proposals/<cluster id>.json`. It reads the
+repository's `REVIEW.md` from a file or, with `--from-github`, from the
+default branch (read-only, a user's token works).
+
+```bash
+node src/cli/main.ts learn draft --store ~/review-store --repo k8ssandra/cass-operator \
+  --review-md ~/src/cass-operator/REVIEW.md --model openrouter/<model id> --max-drafts 2
+```
+
+- There is no default model (P-4). `--agent-dir` adds an operator's
+  `models.json` providers; the key comes from the environment, as for a
+  review. Each draft is capped at `--max-cost` (default 0.50 USD).
+- The learner gets the cluster and `REVIEW.md` in its prompt and no tools
+  but `submit_proposal`. Reply text is untrusted data to it.
+- A drafted proposal is only a file. Validation by replay and a PR are the
+  next steps; the model never decides what is merged (Q-7).
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

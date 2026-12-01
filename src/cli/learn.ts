@@ -8,7 +8,10 @@
  * Exit codes: 0 done, 1 the store could not be read, 2 usage error.
  */
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import type { AgentStep, ModelRef, Script } from "../agent/index.ts";
+import { agentDirStepOptions, loadAgentDir } from "../pipeline/agent-dir.ts";
+import { parseModelSpec } from "../pipeline/agent-settings.ts";
 import { parseArgs } from "node:util";
 import {
   BOT_VERSION,
@@ -28,6 +31,7 @@ import {
   renderReportMarkdown,
 } from "../core/index.ts";
 import { listLabelled, proposalStats, readReviewMd, upsertReportIssue } from "../learn/learn-github.ts";
+import { DEFAULT_LEARNER_LIMITS, DEFAULT_MAX_DRAFTS, draftProposals } from "../learn/draft.ts";
 import { type FetchLike, type GitHubClient, gitHubClientFromEnv } from "../platform/github-client.ts";
 import { BOT_NAME_RE, DirectoryStore, type Store } from "../store/index.ts";
 import type { Io } from "./main.ts";
@@ -51,6 +55,17 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   GH_TOKEN (contents: read, issues: read). --out <dir>:
                   write <dir>/<owner>/<repo>/<name>/ learn.json, learn.md,
                   report.json (Loop A) and issue.md instead of stdout
+  review-bot learn draft --store <dir> --repo o/r (--review-md <file> | --from-github)
+                  (--model <provider/id> | --script <file>) [--agent-dir <dir>]
+                  [--max-drafts ${DEFAULT_MAX_DRAFTS}] [--max-cost 0.5] [--name main] [--since] [--min-prs]
+                  The optional learner role (L-4 steps 4-5): for each
+                  cluster at the threshold whose action is a REVIEW.md line,
+                  one model step proposes one list item to add, replace or
+                  delete; code checks it applies and stores the proposal in
+                  the store (learn/proposals/<cluster id>.json). A cluster
+                  with a proposal is not drafted again, unless that one was
+                  refused. The model gets no tools but submit_proposal, and
+                  never decides what is merged (Q-7). No default model (P-4)
   review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
                   Post each issue.md under --dir (from learn report --out)
                   as that repository's report issue in --issue-repo,
@@ -91,6 +106,7 @@ export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = 
   const [sub, ...rest] = argv;
   if (sub === "report") return runLearnReport(rest, io, deps);
   if (sub === "publish") return runLearnPublish(rest, io, deps);
+  if (sub === "draft") return runLearnDraft(rest, io, deps);
   io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
   return 2;
 }
@@ -292,4 +308,128 @@ async function runLearnPublish(argv: string[], io: Io, deps: LearnDeps): Promise
   }
   io.stdout(`${JSON.stringify({ issueRepo, results }, null, 2)}\n`);
   return results.every((r) => r.error === undefined) ? 0 : 1;
+}
+
+async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<number> {
+  const env = deps.env ?? process.env;
+  let a;
+  try {
+    a = parseArgs({
+      args: argv,
+      options: {
+        store: { type: "string" },
+        repo: { type: "string" },
+        name: { type: "string" },
+        since: { type: "string" },
+        "min-prs": { type: "string" },
+        "review-md": { type: "string" },
+        "from-github": { type: "boolean" },
+        model: { type: "string" },
+        script: { type: "string" },
+        "agent-dir": { type: "string" },
+        "max-drafts": { type: "string" },
+        "max-cost": { type: "string" },
+      },
+      strict: true,
+      allowPositionals: false,
+    }).values;
+  } catch (e) {
+    io.stderr(`learn draft: ${(e as Error).message}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const name = a.name ?? "main";
+  const problems: string[] = [];
+  if (a.store === undefined || a.store === "") problems.push("--store is required");
+  if (a.repo === undefined || !REPO_RE.test(a.repo)) problems.push("--repo owner/name is required");
+  if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
+  if ((a["review-md"] === undefined) === (a["from-github"] !== true)) problems.push("give one of --review-md and --from-github");
+  if ((a.model === undefined) === (a.script === undefined)) problems.push("give one of --model and --script (P-4: no default model)");
+  if (a.since !== undefined && (!SINCE_RE.test(a.since) || Number.isNaN(Date.parse(a.since)))) problems.push("--since must be a date, e.g. 2026-11-02, or an ISO time in UTC");
+  const minPrs = a["min-prs"] === undefined ? LEARN_MIN_PRS : /^[1-9][0-9]{0,3}$/.test(a["min-prs"]) ? Number(a["min-prs"]) : NaN;
+  if (Number.isNaN(minPrs)) problems.push("--min-prs must be a whole number from 1");
+  const maxDrafts = a["max-drafts"] === undefined ? DEFAULT_MAX_DRAFTS : /^[0-9]{1,3}$/.test(a["max-drafts"]) ? Number(a["max-drafts"]) : NaN;
+  if (Number.isNaN(maxDrafts)) problems.push("--max-drafts must be a whole number");
+  const maxCost = a["max-cost"] === undefined ? DEFAULT_LEARNER_LIMITS.maxCostUsd : /^[0-9]+(\.[0-9]+)?$/.test(a["max-cost"]) && Number(a["max-cost"]) > 0 ? Number(a["max-cost"]) : NaN;
+  if (maxCost !== undefined && Number.isNaN(maxCost)) problems.push("--max-cost must be a positive number of USD");
+  let model: ModelRef | undefined;
+  if (a.model !== undefined) {
+    try {
+      model = parseModelSpec(a.model);
+    } catch (e) {
+      problems.push(`--model: ${(e as Error).message}`);
+    }
+  }
+  if (problems.length > 0) {
+    io.stderr(`learn draft: ${problems.join("; ")}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const repo = a.repo!;
+  const store = new DirectoryStore(a.store!, name);
+
+  // REVIEW.md: a file, or the default branch's through a read-only client.
+  let reviewMd: { text: string; commit?: string };
+  try {
+    if (a["review-md"] !== undefined) {
+      reviewMd = { text: readFileSync(a["review-md"], "utf8") };
+    } else {
+      const client = gitHubClientFromEnv(env, { ...(deps.fetch ? { fetch: deps.fetch } : {}), log: (l) => io.stderr(`${l}\n`), readOnly: true });
+      const at = await readReviewMd(client, repo);
+      if (at.text === undefined) throw new Error(`${repo} has no REVIEW.md on ${at.branch}: nothing to edit`);
+      reviewMd = { text: at.text, commit: at.commit };
+    }
+  } catch (e) {
+    io.stderr(`learn draft: ${(e as Error).message}\n`);
+    return 1;
+  }
+
+  // The learner's model step (P-4: only what the flags say).
+  const { createPiSdkAgentStep, createScriptedProvider } = await import("../agent/index.ts");
+  let agentStep: AgentStep;
+  let withAgentDir = {};
+  if (a["agent-dir"] !== undefined) {
+    try {
+      const dir = resolve(a["agent-dir"]);
+      withAgentDir = agentDirStepOptions(dir, await loadAgentDir(dir, { explicit: true, forbiddenRoots: [resolve(a.store!)] }), true);
+    } catch (e) {
+      io.stderr(`learn draft: configuration error: ${(e as Error).message}\n`);
+      return 1;
+    }
+  }
+  if (a.script !== undefined) {
+    const scripted = createScriptedProvider(JSON.parse(readFileSync(resolve(a.script), "utf8")) as Script);
+    model = scripted.model("learner");
+    agentStep = createPiSdkAgentStep({ providers: [scripted.provider], ...withAgentDir, retry: { enabled: false } });
+  } else {
+    agentStep = createPiSdkAgentStep(withAgentDir);
+  }
+
+  let report;
+  let existing: Set<string>;
+  try {
+    report = buildLearnReport({ name, toolVersion: BOT_VERSION, minPrs, ...(a.since !== undefined ? { since: a.since } : {}), repos: [await readRepo(store, repo)] });
+    // A refused draft (no valid edit: a timeout, a model that did not submit) is tried again.
+    existing = new Set((await store.listProposals(repo)).filter((p) => p.status !== "refused").map((p) => p.id));
+  } catch (e) {
+    io.stderr(`learn draft: ${(e as Error).message}\n`);
+    return 1;
+  }
+  const result = await draftProposals({
+    report,
+    repo,
+    reviewMd,
+    agentStep,
+    model: model!,
+    modelSpec: a.model ?? "scripted/learner",
+    existing,
+    maxDrafts,
+    limits: { ...DEFAULT_LEARNER_LIMITS, ...(maxCost === undefined ? {} : { maxCostUsd: maxCost }) },
+    log: (l) => io.stderr(`${l}\n`),
+  });
+  const stored: Array<{ id: string; status: string; path: string }> = [];
+  for (const p of result.proposals) {
+    const r = await store.putProposal(p);
+    stored.push({ id: p.id, status: p.status, path: r.path });
+  }
+  io.stdout(`${JSON.stringify({ repo, stored, skipped: result.skipped }, null, 2)}\n`);
+  return 0;
 }

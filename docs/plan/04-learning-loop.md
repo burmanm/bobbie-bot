@@ -172,6 +172,23 @@ mechanizable in a group (same category, rule and pattern) that is mostly
 `fixed` is flagged as an L-5 check candidate. A cluster's id is a hash of
 its key, so the same cluster has the same id in every run.
 
+As built (R-5 step 4, `src/learn/draft.ts`, `review-bot learn draft`):
+steps 4–5 for each cluster at the threshold whose action is a `REVIEW.md`
+line (not check candidates, which are R-6). One `learner` step per
+cluster, with the system prompt `pi-review/prompts/learn-proposal.md`, no
+read or query tools and an empty read root; the cluster (replies as JSON)
+and the default branch's `REVIEW.md` are in its prompt, fenced as data. It
+calls `submit_proposal` with one list item to add, replace or delete, or
+`none`. Code applies the edit (`src/core/learn-proposal.ts`); one that
+does not apply goes back to the model as the tool's error. The new text is
+one line of at most 300 characters, with no heading, fence, HTML comment,
+control, bidi or zero-width character. The proposal (`drafted`,
+`declined` or `refused`) is stored as
+`learn/proposals/<cluster id>.json` with the evidence, the `REVIEW.md`
+SHA-256 it was drafted against and the step's usage. A cluster with a
+stored proposal is not drafted again, unless it was refused
+([Q-51](07-roadmap.md#open), [Q-52](07-roadmap.md#open)).
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in
