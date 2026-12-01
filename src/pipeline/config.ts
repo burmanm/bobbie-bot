@@ -16,6 +16,7 @@
  * | `roles.<role>` | A model in `enabledModels`, or the one already configured. Without that list, only the latter |
  * | `codemode` | `false` turns codemode off for every role. `true` only restates settings.json, where a role names `+codemode`; anywhere else it is refused (R-1a step 5b) |
  * | `skip`, `ci`, `authorization` | The repository's own policy: replace what is above |
+ * | `unverified` (Q-8) | No such key: settings.json, a flag or an eval variant |
  * | anything else (tools, packages, providers, endpoints) | No such key |
  *
  * A refused value is a ConfigError listing every refusal, not a clamp with
@@ -57,6 +58,7 @@ import {
   PIPELINE_ROLES,
   type PipelineRole,
   quoteValue,
+  type UnverifiedPolicy,
   resolveRoleTools,
   secondsToMs,
   SkipSchema,
@@ -64,7 +66,16 @@ import {
 } from "./agent-settings.ts";
 import { cloneSkipConfig, DEFAULT_SKIP, type SkipConfig } from "./skip.ts";
 
-export { ConfigError, NO_AGENT_SETTINGS, parseDuration, parseModelSpec, PIPELINE_ROLES, type PipelineRole } from "./agent-settings.ts";
+export {
+  ConfigError,
+  NO_AGENT_SETTINGS,
+  parseDuration,
+  parseModelSpec,
+  PIPELINE_ROLES,
+  type PipelineRole,
+  UNVERIFIED_POLICIES,
+  type UnverifiedPolicy,
+} from "./agent-settings.ts";
 
 export interface PipelineConfig {
   roles: Partial<Record<PipelineRole, ModelRef>>;
@@ -89,6 +100,8 @@ export interface PipelineConfig {
   };
   /** S-1 skip conditions; see skip.ts. */
   skip: SkipConfig;
+  /** S-5, Q-8: where an unverified Important finding goes. Default `post`. */
+  unverified: UnverifiedPolicy;
 }
 
 /** pi's built-in codemode tool (F-7); a role enables it with `+codemode`. Same name as the extension's `CODEMODE_TOOL`, which this module cannot import (no pi here). */
@@ -154,6 +167,8 @@ export interface ConfigInputs {
   skip?: Partial<Omit<SkipConfig, "draft" | "dependencies">> & { dependencyLabels?: string[]; dependencyPaths?: string[] };
   /** Per-role step limits (workflow inputs). */
   limits?: Partial<Record<PipelineRole, Partial<StepLimits>>>;
+  /** S-5, Q-8: where an unverified Important finding goes. */
+  unverified?: UnverifiedPolicy;
 }
 
 /** The OpenRouter provider router (C-6) only exists for the openrouter provider. */
@@ -240,6 +255,7 @@ export function resolveConfig(
     tools: {},
     limits: { ...DEFAULT_LIMITS, reviewer: { ...DEFAULT_LIMITS.reviewer }, verifier: { ...DEFAULT_LIMITS.verifier } },
     skip: cloneSkipConfig(DEFAULT_SKIP),
+    unverified: "post",
   };
   applySettings(config, settings);
   applyInputs(config, inputs);
@@ -271,6 +287,7 @@ function applySettings(config: PipelineConfig, settings: AgentSettings): void {
   if (limits?.runTimeoutSeconds !== undefined) config.limits.runTimeoutMs = secondsToMs(limits.runTimeoutSeconds);
   if (limits?.chunkPatchLines !== undefined) config.limits.chunkPatchLines = limits.chunkPatchLines;
   applySkip(config.skip, skip);
+  if (settings.reviewBot.unverified !== undefined) config.unverified = settings.reviewBot.unverified;
 }
 
 function applySkip(skip: SkipConfig, from: Static<typeof SkipSchema> | undefined): void {
@@ -303,6 +320,7 @@ function applyInputs(config: PipelineConfig, inputs: ConfigInputs): void {
   if (inputs.runTimeoutMs !== undefined) config.limits.runTimeoutMs = inputs.runTimeoutMs;
   if (inputs.chunkPatchLines !== undefined) config.limits.chunkPatchLines = inputs.chunkPatchLines;
   if (inputs.skipDraft !== undefined) config.skip.draft = inputs.skipDraft;
+  if (inputs.unverified !== undefined) config.unverified = inputs.unverified;
   const sk = inputs.skip;
   if (sk?.labels !== undefined) config.skip.labels = [...sk.labels];
   if (sk?.optOutLabels !== undefined) config.skip.optOutLabels = [...sk.optOutLabels];

@@ -50,6 +50,7 @@ import {
   runMetrics,
   type StepRecord,
   summaryCounts,
+  unverifiedItems,
   type Verdict,
   type WaitingInput,
 } from "../core/index.ts";
@@ -565,6 +566,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       knowledge: knowledgeFileList(knowledge),
       modcache: o.modcache ?? null,
       skip: skip ?? null,
+      unverified: config.unverified,
     });
 
     if (skip !== undefined) {
@@ -805,8 +807,9 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       }
       findings[i] = applyVerdict(f, verdict);
     }
-    if (verifierModel === undefined && verifierGaps > 0) notRun.push("Independent verification of Important findings: no verifier model is configured, so they are labelled unverified.");
-    else if (verifierGaps > 0) notRun.push(`Independent verification did not complete for ${verifierGaps} Important finding(s); they are labelled unverified.`);
+    const unverifiedWhere = config.unverified === "summary" ? "listed in the summary as unverified, with no thread" : "labelled unverified";
+    if (verifierModel === undefined && verifierGaps > 0) notRun.push(`Independent verification of Important findings: no verifier model is configured, so they are ${unverifiedWhere}.`);
+    else if (verifierGaps > 0) notRun.push(`Independent verification did not complete for ${verifierGaps} Important finding(s); they are ${unverifiedWhere}.`);
 
     // Earlier findings of this bot whose threads are still open (S-6, I-2 #9).
     const rechecks: RecheckOutcome[] = [];
@@ -849,6 +852,11 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     // ---- S-6 reconcile ----------------------------------------------------
     findings = dedupeAgainstComments(findings, prior.othersInline);
     findings = reconcile(findings, { priorFingerprints: prior.fingerprints, nitCaps: areaNitCaps(areas) });
+    // Q-8: with `unverified: summary`, an Important finding the verifier could
+    // neither confirm nor refute is listed in the summary and opens no thread.
+    if (config.unverified === "summary") {
+      findings = findings.map((f) => (isLive(f) && f.tag === "important" && f.status === "unverified" ? { ...f, postedIn: "summary" as const } : f));
+    }
     stage("06-reconcile.json", { findings, rechecks });
     log(`S-6 reconcile ok publish=${findings.filter(isLive).length} duplicate=${findings.filter((f) => f.status === "duplicate").length} over-limit=${findings.filter((f) => f.status === "over-limit").length}`);
 
@@ -876,6 +884,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       round: { number: round, headSha: pr.headSha, ...(sinceSha === undefined ? {} : { sinceSha }), ...(scopeReason === undefined ? {} : { fullBecause: scopeReason }) },
       counts: summaryCounts(findings),
       earlier,
+      unverified: unverifiedItems(findings),
       preExisting,
       questions,
       checked,

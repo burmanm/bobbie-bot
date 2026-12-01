@@ -70,6 +70,7 @@ the variants file.
 | `knowledge` | `--knowledge-dir`, `--guidelines` | Per repository: `dir` with `AGENTS.md`, `REVIEW.md`, `.review/`, and `guidelines` files. Other repositories keep their base tree's knowledge |
 | `maxCostUsd` | `--max-cost` | Per run |
 | `runTimeout` | `--run-timeout` | Per run, for example `20m` |
+| `unverified` | `--unverified` | `post` (default) or `summary`: where an Important finding the verifier could neither confirm nor refute goes (Q-8) |
 | `scripts` | `--script` | A directory of scripted-model scripts, `<case id>.json`. Harness tests only |
 
 A **model change** is two variants that differ only in `models`. A

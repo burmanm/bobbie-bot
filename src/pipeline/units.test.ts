@@ -5,6 +5,7 @@ import { encodeMarker } from "../core/index.ts";
 import { finding } from "../core/test-fixtures.ts";
 import type { PrComment } from "../platform/index.ts";
 import { ConfigError, formatDuration, NO_AGENT_SETTINGS, parseDuration, parseModelSpec, resolveConfig } from "./config.ts";
+import { parseAgentSettings } from "./agent-settings.ts";
 import { buildContext, neutralizeDelimiters } from "./context.ts";
 import { chunkByDirectory, type PatchFile, patchFileName } from "./deterministic.ts";
 import { derivePriorState, openPriorFindings, ownThreads, parseCommentHead } from "./prior.ts";
@@ -42,6 +43,15 @@ describe("configuration (P-4, C-2, A-5)", () => {
       /refused: roles\.reviewer "openrouter\/a\/b" \(no enabledModels, so the model is fixed\)/,
     );
     assert.throws(() => resolveConfig({}, "roles: { verifier: openrouter/c/d }", NO_AGENT_SETTINGS), /the model is fixed/, "nor add one");
+  });
+
+  test("where an unverified finding goes: post by default, settings.json, then the input; not the YAML (Q-8)", () => {
+    assert.equal(resolveConfig({}, undefined, NO_AGENT_SETTINGS).unverified, "post");
+    const settings = parseAgentSettings(JSON.stringify({ reviewBot: { unverified: "summary" } }));
+    assert.equal(resolveConfig({}, undefined, settings).unverified, "summary");
+    assert.equal(resolveConfig({ unverified: "post" }, undefined, settings).unverified, "post");
+    assert.throws(() => parseAgentSettings(JSON.stringify({ reviewBot: { unverified: "drop" } })), ConfigError);
+    assert.throws(() => resolveConfig({}, "unverified: summary", NO_AGENT_SETTINGS), /is invalid/);
   });
 
   test("the YAML has no thinking, providers or routing fields any more (F-7, H-45)", () => {

@@ -241,6 +241,7 @@ export async function replayCorpus(o: ReplayOptions): Promise<ReplayResult> {
               skipDraft: false,
               ...(v.maxCostUsd === undefined ? {} : { runCostUsd: v.maxCostUsd }),
               ...(v.runTimeoutMs === undefined ? {} : { runTimeoutMs: v.runTimeoutMs }),
+              ...(v.unverified === undefined ? {} : { unverified: v.unverified }),
             };
             reviewResult = await runReview({
               platform,

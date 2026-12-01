@@ -187,6 +187,17 @@ RP's "conclusions from subagents are claims to verify"). It returns
 
 Drop only on proof. No filtering on a quality score.
 
+As built (R-4 step 3, for [Q-8](07-roadmap.md#decided-2026-11-15)): where an
+`unverified` Important finding goes is an option, `reviewBot.unverified`
+in `settings.json`, `--unverified`, or an eval variant's `unverified`.
+`post` (the default, as before) makes it a thread labelled unverified;
+`summary` lists it in the summary under "Unverified, not posted as
+threads", leaves it out of the count line's Important number, and opens no
+thread, so it does not block through conversation resolution. The record
+keeps it as `published` with `postedIn: "summary"`. The base branch's YAML
+cannot set it ([Q-43](07-roadmap.md#open)). Q-8 itself stays open until
+eval data compares the two.
+
 Nits are verified mechanically only; spending a model step on a nit is not
 worth it.
 

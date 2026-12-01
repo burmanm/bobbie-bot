@@ -187,6 +187,10 @@ const RoleSettings = Type.Object(
  */
 const ReviewBotCodemode = Type.Object({ models: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 
+/** S-5, Q-8: `post` an unverified Important finding as a labelled thread, or list it in the `summary` only. */
+export const UNVERIFIED_POLICIES = ["post", "summary"] as const;
+export type UnverifiedPolicy = (typeof UNVERIFIED_POLICIES)[number];
+
 /** The `reviewBot` key (F-7). */
 export const ReviewBotSettings = Type.Object(
   {
@@ -196,6 +200,8 @@ export const ReviewBotSettings = Type.Object(
     skip: Type.Optional(SkipSchema),
     ci: Type.Optional(CiSchema),
     authorization: Type.Optional(AuthorizationSchema),
+    /** Where an Important finding the verifier could neither confirm nor refute goes (S-5, Q-8): a labelled thread (default) or the summary only. */
+    unverified: Type.Optional(Type.Enum(UNVERIFIED_POLICIES)),
   },
   { additionalProperties: false },
 );

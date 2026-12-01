@@ -45,7 +45,7 @@ export function inlineComment(f: Finding, bot: string, runId: string): ReviewCom
 }
 
 export function inlineFindings(findings: readonly Finding[]): Finding[] {
-  return findings.filter((f) => isLive(f) && (f.tag === "important" || f.tag === "nit"));
+  return findings.filter((f) => isLive(f) && (f.tag === "important" || f.tag === "nit") && f.postedIn !== "summary");
 }
 
 export function buildReview(headSha: string, summary: string, findings: readonly Finding[], bot: string, runId: string): ReviewPayload {

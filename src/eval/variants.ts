@@ -28,7 +28,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { AcpAgentConfig, ThinkingLevel } from "../agent/index.ts";
 import { THINKING_LEVELS } from "../agent/types.ts";
-import { parseDuration, parseModelSpec, PIPELINE_ROLES, type PipelineRole } from "../pipeline/agent-settings.ts";
+import { parseDuration, parseModelSpec, PIPELINE_ROLES, type PipelineRole, UNVERIFIED_POLICIES, type UnverifiedPolicy } from "../pipeline/agent-settings.ts";
 
 export const VARIANT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,40}$/;
 const AGENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -67,6 +67,8 @@ export const VariantSchema = Type.Object(
     ),
     maxCostUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
     runTimeout: Type.Optional(NonEmpty),
+    /** Q-8: where an unverified Important finding goes, as `review --unverified`. */
+    unverified: Type.Optional(Type.Enum(UNVERIFIED_POLICIES)),
     scripts: Type.Optional(NonEmpty),
   },
   { additionalProperties: false },
@@ -92,6 +94,7 @@ export interface Variant {
   knowledge: Record<string, { dir?: string; guidelines?: string[] }>;
   maxCostUsd?: number;
   runTimeoutMs?: number;
+  unverified?: UnverifiedPolicy;
   scripts?: string;
 }
 
@@ -156,6 +159,7 @@ export function parseVariants(text: string, baseDir: string): Variant[] {
       knowledge,
       ...(v.maxCostUsd === undefined ? {} : { maxCostUsd: v.maxCostUsd }),
       ...(runTimeoutMs === undefined ? {} : { runTimeoutMs }),
+      ...(v.unverified === undefined ? {} : { unverified: v.unverified }),
       ...(v.scripts === undefined ? {} : { scripts: path(v.scripts) }),
     };
   });

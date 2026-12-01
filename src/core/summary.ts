@@ -8,6 +8,7 @@
  *   3. Needs human lines, in a warning block right under the count, so
  *      they are seen first (I-2 #5).
  *   4. Earlier findings: still open / verified fixed.
+ *   4a. Unverified findings shown here instead of as threads (Q-8).
  *   5. Pre-existing items, each with a proposed tech-debt issue or a link.
  *   6. Questions for the author.
  *   7. Checked, nothing found.
@@ -39,6 +40,13 @@ export interface EarlierFinding {
   tag?: "important" | "nit";
 }
 
+/** An unverified finding listed in the summary instead of a thread (S-5, Q-8). */
+export interface UnverifiedItem {
+  title: string;
+  tag: "important" | "nit";
+  location?: Location;
+}
+
 export interface PreExistingItem {
   title: string;
   location?: Location;
@@ -53,6 +61,8 @@ export interface SummaryParts {
   round?: { number: number; headSha: string; sinceSha?: string; fullBecause?: string };
   counts: SummaryCounts;
   earlier?: { stillOpen: EarlierFinding[]; verifiedFixed: EarlierFinding[] };
+  /** Findings an independent check could neither confirm nor refute, shown here with no thread (Q-8). */
+  unverified?: UnverifiedItem[];
   preExisting?: PreExistingItem[];
   questions?: Question[];
   checked?: string[];
@@ -79,14 +89,21 @@ export interface ExtraTool {
   replaces: boolean;
 }
 
-/** Counts over the findings that will be published (live statuses). */
+/** Counts over the findings that will be published (live statuses), as threads or pre-existing items; not the summary-only ones (Q-8). */
 export function summaryCounts(findings: readonly Finding[]): SummaryCounts {
-  const live = findings.filter(isLive);
+  const live = findings.filter((f) => isLive(f) && f.postedIn !== "summary");
   return {
     important: live.filter((f) => f.tag === "important").length,
     nits: live.filter((f) => f.tag === "nit").length,
     preExisting: live.filter((f) => f.tag === "pre-existing").length,
   };
+}
+
+/** Live findings shown only in the summary (Q-8). */
+export function unverifiedItems(findings: readonly Finding[]): UnverifiedItem[] {
+  return findings
+    .filter((f) => isLive(f) && f.postedIn === "summary" && f.tag !== "pre-existing")
+    .map((f) => ({ title: f.title, tag: f.tag as "important" | "nit", ...(f.locations[0] ? { location: f.locations[0] } : {}) }));
 }
 
 /** Pre-existing items for the summary from live findings (I-2 #4). */
@@ -117,11 +134,12 @@ function labelled(s: string): string {
 
 const short = (sha: string) => sha.slice(0, 7);
 
-export function countLine(c: SummaryCounts, stillOpen = 0): string {
+export function countLine(c: SummaryCounts, stillOpen = 0, unverified = 0): string {
   const open = stillOpen > 0 ? ` ${stillOpen} earlier ${stillOpen === 1 ? "finding is" : "findings are"} still open.` : "";
+  const unv = unverified > 0 ? ` ${unverified} unverified ${unverified === 1 ? "finding is" : "findings are"} listed below.` : "";
   const counts = `${c.important} important, ${c.nits} ${c.nits === 1 ? "nit" : "nits"}, ${c.preExisting} pre-existing.`;
-  if (c.important + c.nits + c.preExisting === 0 && stillOpen === 0) return `**Nothing to fix: ${counts}**`;
-  return `**${counts}${open}**`;
+  if (c.important + c.nits + c.preExisting === 0 && stillOpen === 0 && unverified === 0) return `**Nothing to fix: ${counts}**`;
+  return `**${counts}${open}${unv}**`;
 }
 
 export function needsHumanLine(n: NeedsHumanNote): string {
@@ -170,7 +188,8 @@ export function renderSummary(p: SummaryParts): string {
 
   const stillOpen = p.earlier?.stillOpen ?? [];
   const fixed = p.earlier?.verifiedFixed ?? [];
-  blocks.push(countLine(p.counts, stillOpen.length));
+  const unverified = p.unverified ?? [];
+  blocks.push(countLine(p.counts, stillOpen.length, unverified.length));
 
   if (p.needsHuman?.length) blocks.push(needsHumanBlock(p.needsHuman));
 
@@ -181,6 +200,15 @@ export function renderSummary(p: SummaryParts): string {
     };
     blocks.push(
       ["**Earlier findings:**", ...stillOpen.map((e) => line("Still open", e)), ...fixed.map((e) => line("Verified fixed", e))].join("\n"),
+    );
+  }
+
+  if (unverified.length > 0) {
+    blocks.push(
+      [
+        "**Unverified, not posted as threads:** an independent check could neither confirm nor refute these.",
+        ...unverified.map((u) => `- **${u.tag === "important" ? "Important" : "Nit"}:** ${safeLine(u.title)}${u.location ? ` (${codeSpan(formatLocation(u.location))})` : ""}`),
+      ].join("\n"),
     );
   }
 

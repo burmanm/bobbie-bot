@@ -214,6 +214,11 @@ unless `settings.json` already enables it.
 
 Without a `verifier` model, Important findings are posted labelled
 *unverified* and the summary says verification was not run.
+`--unverified summary` (or `reviewBot.unverified: "summary"` in the agent
+directory's `settings.json`) lists an Important finding the verifier
+could neither confirm nor refute in the summary instead, under
+"Unverified, not posted as threads", so it opens no thread; the default is
+`post`. The base branch's YAML cannot set it.
 
 ## Per-area `REVIEW.md`
 

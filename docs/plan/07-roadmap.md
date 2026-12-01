@@ -415,7 +415,7 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-5 | Languages | Go first (first two repositories); TypeScript, Java, Python later |
 | Q-6 | Model provider | OpenRouter to start ([C-6](06-ci-and-security.md#c-6--model-provider)) |
 | Q-7 | Who approves learn-job PRs | Code owners of the changed file |
-| Q-8 | Posting `unverified` findings | Decide from R-4 eval data |
+| Q-8 | Posting `unverified` findings | Decide from R-4 eval data. Both choices exist since R-4 step 3 (`post`, the default, or `summary`), so an eval can compare them ([S-5](03-review-pipeline.md#s-5--verify)) |
 | Q-9 | Resolving threads | The bot replies and resolves its own thread when it verifies the finding as fixed; it never resolves anything else ([S-7](03-review-pipeline.md#s-7--publish)) |
 | Q-10 | Authorization label | Configurable: the label name and whether it is removed on the contributor's next push or persists for the PR. Defaults: `ai-review/approved`, removed on each push |
 | Q-11 | Defining "caught" under model variance | Not encoded in the bot. Replay reports every run and a mechanical diff; judging and the accept/reject decision happen outside the bot ([E-0](05-evaluation.md#e-0--what-is-in-the-bot-and-what-is-not)) |
@@ -462,3 +462,4 @@ until the owner decides otherwise.
 | Q-40 | Does "nothing to fix" ignore Pre-existing findings? | **As built:** yes, they are not the PR's to fix ([Aggregates](10-metrics.md#aggregates)) |
 | Q-41 | How does a re-review notice that the base was merged in? | **As built:** from the diffs alone: any change since the last review that is not a change of the PR's own diff makes the round full. A revert to base content also does; a base change that only removes lines from a file the PR changes is missed. A merge-base comparison through the API would be exact but needs a call per platform ([S-1](03-review-pipeline.md#s-1--intake)) |
 | Q-42 | When is a new finding the bot's own earlier finding raised again ([S-6](03-review-pipeline.md#s-6--reconcile))? | **As built:** its anchor overlaps the current lines of one of the bot's earlier threads, whatever the thread's state, and the tag is the same (or the thread's tag cannot be read). Checked before verification, also against a thread the re-check then finds fixed. Category is not compared, since the marker does not carry it |
+| Q-43 | Who may choose where unverified findings go, and is "drop" a choice ([S-5](03-review-pipeline.md#s-5--verify))? | **As built:** the operator (`settings.json`, flag) and eval variants, not the base branch's YAML; choices `post` (default) and `summary`, no `drop`, since P-7 drops only on proof. A summary-only finding counts as `published` in the record, the metrics and the eval |

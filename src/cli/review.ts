@@ -31,7 +31,15 @@ import {
   type SnapshotSource,
 } from "../platform/index.ts";
 import type { ConfigInputs } from "../pipeline/config.ts";
-import { type AgentSettings, ConfigError, parseDuration, PIPELINE_ROLES, type PipelineRole } from "../pipeline/agent-settings.ts";
+import {
+  type AgentSettings,
+  ConfigError,
+  parseDuration,
+  PIPELINE_ROLES,
+  type PipelineRole,
+  UNVERIFIED_POLICIES,
+  type UnverifiedPolicy,
+} from "../pipeline/agent-settings.ts";
 import { agentDirStepOptions, loadAgentDir } from "../pipeline/agent-dir.ts";
 import { GhHistory } from "../platform/history-github.ts";
 import { Value } from "typebox/value";
@@ -74,6 +82,7 @@ export const REVIEW_OPTIONS = {
     "step-timeout": { type: "string", multiple: true },
     "idle-timeout": { type: "string", multiple: true },
     "include-drafts": { type: "boolean" },
+    unverified: { type: "string" },
     out: { type: "string" },
     quiet: { type: "boolean" },
     help: { type: "boolean", short: "h" },
@@ -170,6 +179,9 @@ Run:
                            (A-6) and a failed CI reviewed anyway is said in
                            the summary
   --include-drafts         Review draft PRs too
+  --unverified post|summary  Where an Important finding the verifier could
+                           neither confirm nor refute goes: a labelled
+                           thread (post, the default) or the summary only
   --live                   Post to GitHub: the default except for the
                            interactive /review-bot, which dry-runs
   --out <file>             Also write the would-be review JSON here
@@ -436,6 +448,10 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
       inputs.runCostUsd = usd;
     }
     if (args["include-drafts"]) inputs.skipDraft = false;
+    if (args.unverified !== undefined) {
+      if (!(UNVERIFIED_POLICIES as readonly string[]).includes(args.unverified)) throw new UsageError(`invalid --unverified: ${args.unverified} (use ${UNVERIFIED_POLICIES.join(" or ")})`);
+      inputs.unverified = args.unverified as UnverifiedPolicy;
+    }
     applyTimeoutFlags(inputs, args["run-timeout"], args["max-run-timeout"], args["step-timeout"], args["idle-timeout"]);
     const waiting = args.waiting === undefined || args.waiting.trim() === "" ? undefined : parseWaiting(args.waiting);
 

@@ -234,6 +234,12 @@ export const Finding = Type.Object(
     /** Set when grounding re-tagged the finding (S-5). */
     retaggedFrom: Type.Optional(Tag),
     verdict: Type.Optional(SubmitVerdictParams),
+    /**
+     * Set on a live finding shown only in the summary, with no thread: an
+     * unverified Important finding when the run's `unverified` option is
+     * `summary` (S-5, Q-8). Absent: posted as usual.
+     */
+    postedIn: Type.Optional(Type.Literal("summary")),
     /** The saved codemode script that reported it, in the run's `scripts.json` (A-6). */
     scriptId: Type.Optional(Type.String({ pattern: "^script-[1-9][0-9]*$" })),
   },

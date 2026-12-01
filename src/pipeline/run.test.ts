@@ -425,6 +425,23 @@ describe("refuted finding (S-5)", () => {
   });
 });
 
+describe("unverified findings in the summary only (S-5, Q-8)", () => {
+  test("with unverified: summary they open no thread, are listed in the summary and recorded as summary-only", async () => {
+    const { result, platform } = await run({ script: basicScript(), inputs: { models: { reviewer: "scripted/reviewer" }, unverified: "summary" } });
+    assert.equal(result.conclusion, "success");
+    const out = platform.output.review!;
+    assert.ok(!out.comments.some((c) => c.body.startsWith("**Important.**")), "no Important thread");
+    assert.ok(out.comments.some((c) => c.body.startsWith("**Nit.**")), "Nits are posted as before");
+    assert.match(out.body, /\n\*\*0 important, 1 nit, 1 pre-existing\. 2 unverified findings are listed below\.\*\*\n/);
+    assert.match(out.body, /\*\*Unverified, not posted as threads:\*\*[^\n]*\n- \*\*Important:\*\* Put after Reset panics on a nil map \(`pkg\/store\/store\.go:31`\)/);
+    assert.match(out.body, /listed in the summary as unverified, with no thread/);
+    const record = readRecord(result);
+    const put = record.findings.find((f) => /^Put after Reset/.test(f.title))!;
+    assert.equal(put.status, "published");
+    assert.equal(put.postedIn, "summary");
+  });
+});
+
 describe("posted text is inert end to end (H-51, C-3)", () => {
   const ATTACK = "![x](https://evil.example/p?q=PRIVATE) cc @org/team";
 
