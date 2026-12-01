@@ -674,6 +674,19 @@ node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass
 - It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
   from tokens that can write.
 
+### Promotion to checks (R-6)
+
+`review-bot learn checks` looks at what could move from the model to the
+repository's CI (L-5). From the store alone it counts the saved codemode
+scripts of the reviews (`scripts.json`, A-6) by class (detector, one-off
+search, other, not replayable) and lists each check candidate of the learn
+report (fixed findings, mostly marked mechanizable, over 3 PRs) with the
+scripts that produced its findings.
+
+```bash
+node src/cli/main.ts learn checks --store ~/review-store --repo k8ssandra/cass-operator > checks.md
+```
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

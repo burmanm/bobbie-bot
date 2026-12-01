@@ -234,6 +234,17 @@ Whether any are usable as detectors is evaluated in
 A cluster is a **check candidate** when its findings are mostly marked
 mechanizable, it spans at least 3 PRs, and its outcomes are mostly `fixed`.
 
+As built (R-6 step 1, `src/core/script-census.ts`, `review-bot learn
+checks`): the saved scripts are read back from the store with their run
+records and classed by rules on their source and nested calls, never by
+running them: a *detector* calls only `grep`, `find` and `ls`, with
+literal arguments, and greps at least one directory (or the whole tree)
+for a literal pattern; a *one-off* reads or greps named files or builds
+its arguments at run time; *other* calls no tool; a script whose source
+was cut or redacted, or that did not end `ok`, is *not replayable*
+([Q-58](07-roadmap.md#open)). Each check candidate of the learn report
+lists the scripts whose published findings (by `scriptId`) are in it.
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an

@@ -142,7 +142,8 @@ export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = 
   if (sub === "draft") return runLearnDraft(rest, io, deps);
   if (sub === "validate") return runLearnValidate(rest, io, deps);
   if (sub === "propose") return runLearnPropose(rest, io, deps);
-  io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
+  if (sub === "checks") return (await import("./learn-checks.ts")).runLearnChecks(rest, io, deps);
+  io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}${(await import("./learn-checks.ts")).LEARN_CHECKS_USAGE}`);
   return 2;
 }
 

@@ -133,19 +133,40 @@ export class DirectoryStore implements Store {
   }
 
   async listRunRecords(repo: string, prNumber?: number): Promise<RunRecord[]> {
+    return (await this.readRuns(repo, prNumber, false)).map((r) => r.record);
+  }
+
+  async listRunsWithScripts(repo: string, prNumber?: number): Promise<Array<{ record: RunRecord; scripts?: SavedScriptsT }>> {
+    return this.readRuns(repo, prNumber, true);
+  }
+
+  private async readRuns(repo: string, prNumber: number | undefined, withScripts: boolean): Promise<Array<{ record: RunRecord; scripts?: SavedScriptsT }>> {
     const runs = join(this.repoDir(repo), "runs");
     const dirs = prNumber === undefined ? (await listDir(runs)).filter((d) => PR_DIR_RE.test(d)) : [prDir(prNumber)];
-    const out: RunRecord[] = [];
+    const out: Array<{ record: RunRecord; scripts?: SavedScriptsT }> = [];
     for (const d of dirs) {
       for (const f of await listDir(join(runs, d))) {
         if (!RUN_FILE_RE.test(f)) continue;
         const path = join(runs, d, f);
         const value = await readJson(path);
         if (!Value.Check(RunRecord, value)) throw new StoreError(`${path}: not a valid run record: ${errorsOf(RunRecord, value)}`);
-        out.push(value);
+        const entry: { record: RunRecord; scripts?: SavedScriptsT } = { record: value };
+        if (withScripts) {
+          const sPath = path.replace(/\.json$/, ".scripts.json");
+          const scripts = await readJson(sPath);
+          if (scripts !== undefined) {
+            if (!Value.Check(SavedScripts, scripts)) throw new StoreError(`${sPath}: not valid saved scripts: ${errorsOf(SavedScripts, scripts)}`);
+            entry.scripts = scripts;
+          }
+        }
+        out.push(entry);
       }
     }
-    return out.sort((a, b) => (a.run.startedAt < b.run.startedAt ? -1 : a.run.startedAt > b.run.startedAt ? 1 : a.run.runId < b.run.runId ? -1 : a.run.runId > b.run.runId ? 1 : 0));
+    const k = (r: RunRecord) => [r.run.startedAt, r.run.runId] as const;
+    return out.sort((a, b) => {
+      const [x, y] = [k(a.record), k(b.record)];
+      return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0;
+    });
   }
 
   private outcomesPath(repo: string, prNumber: number): string {

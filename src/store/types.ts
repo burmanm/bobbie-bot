@@ -42,6 +42,8 @@ export interface Store {
   putRunRecord(record: RunRecord, scripts?: SavedScripts): Promise<PutResult>;
   /** Run records of a repository, or of one PR, oldest first. */
   listRunRecords(repo: string, prNumber?: number): Promise<RunRecord[]>;
+  /** The same, each with the saved scripts stored next to it (A-6), when there are any (R-6). */
+  listRunsWithScripts(repo: string, prNumber?: number): Promise<Array<{ record: RunRecord; scripts?: SavedScripts }>>;
   /** Replaces the PR's outcomes; unchanged findings and counts write nothing, whatever `generatedAt` says. */
   putOutcomes(outcomes: PrOutcomes): Promise<PutResult>;
   getOutcomes(repo: string, prNumber: number): Promise<PrOutcomes | undefined>;

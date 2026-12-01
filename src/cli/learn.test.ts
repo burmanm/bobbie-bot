@@ -283,3 +283,28 @@ test("propose: an installation token opens the validated proposal's PR; a user's
     assert.equal(gh.repos.get("o/r")!.issues.filter((i) => i.pr !== undefined).length, 1);
   });
 });
+
+test("checks (R-6): the census and the check candidates from the store; usage errors", async () => {
+  const { runRecordWith, finding, findingOutcome, prOutcomesWith } = await import("../core/test-fixtures.ts");
+  for (const args of [["checks"], ["checks", "--store", "s", "--format", "x"], ["checks", "--store", "s", "--since", "soon"]]) {
+    const c = io();
+    assert.equal(await runLearnCommand(args, c.io, { env: {} }), 2, args.join(" "));
+  }
+  await withLearnStore(async (root, store) => {
+    for (const n of [1, 2, 3]) {
+      const fp = String(n + 4).repeat(64);
+      const script = { id: "script-1", step: "reviewer", toolCallId: "c", source: `return await tools.grep({ pattern: "x\\\\[", path: "pkg" })`, sourceTruncated: false, sourceRedacted: false, outcome: "ok" as const, nestedCalls: [{ tool: "grep", isError: false }], nestedTruncated: false };
+      await store.putRunRecord(runRecordWith({ pr: 10 + n, runId: `r${n}`, at: `2026-11-0${n}T00:00:00Z`, findings: [finding({ status: "published", fingerprint: fp, scriptId: "script-1" })] }), { schemaVersion: 1, scripts: [script], droppedScripts: 0 });
+      await store.putOutcomes(prOutcomesWith(10 + n, [findingOutcome({ runId: `r${n}`, fingerprint: fp, outcome: "fixed", mechanizable: true, path: "api/x.go" })]));
+    }
+    const c = io();
+    assert.equal(await runLearnCommand(["checks", "--store", root, "--repo", "o/r", "--format", "json"], c.io, { env: {} }), 0, c.err.join(""));
+    const r = JSON.parse(c.out.join("")) as { kind: string; repos: Array<{ census: { total: { detector: number } }; candidates: Array<{ byClass: { detector: number } }> }> };
+    assert.equal(r.kind, "learn-checks");
+    assert.equal(r.repos[0]!.census.total.detector, 3);
+    assert.equal(r.repos[0]!.candidates[0]!.byClass.detector, 3);
+    const md = io();
+    assert.equal(await main(["learn", "checks", "--store", root], md.io), 0);
+    assert.match(md.out.join(""), /### Check candidates \(L-5\)/);
+  });
+});

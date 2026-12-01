@@ -13,7 +13,7 @@
  *                                           outcomes into the store (A-7)
  *   review-bot report --store <dir>         the Loop A report from the
  *                                           store alone (E-3)
- *   review-bot learn report|draft|validate|publish
+ *   review-bot learn report|draft|validate|propose|publish|checks
  *                                           the learn job (L-4): clusters,
  *                                           drafts, replay, report issue
  *   review-bot eval --corpus <file> ...     replay an eval corpus per
@@ -36,6 +36,7 @@ import { CI_COMMANDS, CI_USAGE, type CiCommand, runCi } from "./ci.ts";
 import { HARVEST_USAGE, runHarvestCommand } from "./harvest.ts";
 import { LAUNCH_USAGE, runLaunch } from "./launch.ts";
 import { LEARN_USAGE, runLearnCommand } from "./learn.ts";
+import { LEARN_CHECKS_USAGE } from "./learn-checks.ts";
 import { REPORT_USAGE, runReportCommand } from "./report.ts";
 import { type Io, type LiveDeps, REVIEW_OPTIONS_USAGE, runReviewCommand } from "./review.ts";
 import { runSetupCommand, SETUP_USAGE } from "./setup.ts";
@@ -57,7 +58,7 @@ ${LAUNCH_USAGE}
 ${SETUP_USAGE}
 ${HARVEST_USAGE}
 ${REPORT_USAGE}
-${LEARN_USAGE}
+${LEARN_USAGE}${LEARN_CHECKS_USAGE}
 ${EVAL_USAGE}
 ${CI_USAGE}`;
 
