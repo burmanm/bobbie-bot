@@ -8,6 +8,7 @@ export * from "./run-record.ts";
 export * from "./outcomes.ts";
 export * from "./pr-metrics.ts";
 export * from "./report.ts";
+export * from "./learn.ts";
 export * from "./eval-corpus.ts";
 export * from "./eval.ts";
 export * from "./saved-scripts.ts";

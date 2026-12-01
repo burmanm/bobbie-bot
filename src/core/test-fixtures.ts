@@ -1,5 +1,5 @@
 /** Shared builders for core unit tests. Not imported by production code. */
-import type { PrOutcomes } from "./outcomes.ts";
+import type { FindingOutcome, PrOutcomes } from "./outcomes.ts";
 import type { PrMetrics } from "./pr-metrics.ts";
 import type { Finding, ProducerFinding } from "./schemas.ts";
 
@@ -74,4 +74,39 @@ export function prOutcomesRecord(o: { repo?: string; prNumber: number; generated
     metrics: { published: 0, fixed: 0, wrong: 0, intentional: 0, notWorthIt: 0, unlabelled: 0, open: 0, ...counts },
     findings: [],
   };
+}
+
+let outcomeSeq = 1000;
+
+/** One decided finding outcome (L-2): a maintainer's `[wrong]` by default. A key given as undefined is left out. */
+export function findingOutcome(over: { [K in keyof FindingOutcome]?: FindingOutcome[K] | undefined } & { path?: string } = {}): FindingOutcome {
+  const { path, ...rest } = over;
+  const id = outcomeSeq++;
+  const o: Record<string, unknown> = {
+    fingerprint: id.toString(16).padStart(64, "0"),
+    fingerprintVersion: 1,
+    runId: "100",
+    commentId: String(id),
+    tag: "important",
+    category: "correctness",
+    anchor: { path: path ?? "pkg/a/x.go", startLine: 3, endLine: 5 },
+    mechanizable: false,
+    threadResolved: true,
+    threadOutdated: false,
+    reactions: { up: 0, down: 0 },
+    outcome: "wrong",
+    signal: "reply-prefix",
+    actorRole: "maintainer",
+    byPrAuthor: false,
+    reason: "the cache is per request",
+    at: "2026-11-10T10:00:00Z",
+    ...rest,
+  };
+  for (const k of Object.keys(o)) if (o[k] === undefined) delete o[k];
+  return o as FindingOutcome;
+}
+
+/** A PR's outcomes record holding these findings. */
+export function prOutcomesWith(prNumber: number, findings: FindingOutcome[], repo = "o/r"): PrOutcomes {
+  return { ...prOutcomesRecord({ repo, prNumber, published: findings.length }), findings };
 }

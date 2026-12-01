@@ -147,6 +147,22 @@ does not configure one stops after step 3.
 7. **Open a PR** with the edit, the evidence ("seen in #12, #15 and #19"),
    and the replay report. Code owners of `REVIEW.md` approve.
 
+As built (R-5 step 1, `src/core/learn.ts`, `review-bot learn report`):
+steps 1–3 from the store's outcome and metrics records alone, as JSON
+(`kind: "learn"`) and inert Markdown, the same store giving the same bytes.
+*Select*: outcomes decided at or after `--since` (default: all), and the
+missed issues of PRs that ended from then on; open threads and open PRs are
+left out. *Cluster*: same outcome, category, first cited rule (`ruleRefs[0]`,
+normalized as a heading) and location pattern, the path's first directory
+and kind of file (`pkg/**/*.go`, `pkg/**/*_test.go`); missed issues by
+pattern alone ([Q-45](07-roadmap.md#open)). *Threshold*: 3 PRs of findings
+that count: a reply only when a maintainer wrote it, a `fixed` whoever
+decided it, every missed issue ([Q-46](07-roadmap.md#open)). Each cluster
+carries step 4's action as a suggestion; a `fixed` cluster that is mostly
+mechanizable in a group (same category, rule and pattern) that is mostly
+`fixed` is flagged as an L-5 check candidate. A cluster's id is a hash of
+its key, so the same cluster has the same id in every run.
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in

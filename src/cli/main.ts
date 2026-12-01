@@ -13,6 +13,8 @@
  *                                           outcomes into the store (A-7)
  *   review-bot report --store <dir>         the Loop A report from the
  *                                           store alone (E-3)
+ *   review-bot learn report --store <dir>   the learn job's clusters
+ *                                           (L-4), from the store alone
  *   review-bot eval --corpus <file> ...     replay an eval corpus per
  *                                           variant, offline metrics (E-4)
  *
@@ -32,6 +34,7 @@ import { EVAL_USAGE, runEvalCommand } from "./eval.ts";
 import { CI_COMMANDS, CI_USAGE, type CiCommand, runCi } from "./ci.ts";
 import { HARVEST_USAGE, runHarvestCommand } from "./harvest.ts";
 import { LAUNCH_USAGE, runLaunch } from "./launch.ts";
+import { LEARN_USAGE, runLearnCommand } from "./learn.ts";
 import { REPORT_USAGE, runReportCommand } from "./report.ts";
 import { type Io, type LiveDeps, REVIEW_OPTIONS_USAGE, runReviewCommand } from "./review.ts";
 import { runSetupCommand, SETUP_USAGE } from "./setup.ts";
@@ -53,6 +56,7 @@ ${LAUNCH_USAGE}
 ${SETUP_USAGE}
 ${HARVEST_USAGE}
 ${REPORT_USAGE}
+${LEARN_USAGE}
 ${EVAL_USAGE}
 ${CI_USAGE}`;
 
@@ -70,6 +74,7 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if ((CI_COMMANDS as readonly string[]).includes(command)) return runCi(command as CiCommand, rest, io);
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
+  if (command === "learn") return runLearnCommand(rest, io);
   if (command === "setup") return withSignals((signal, stoppedBy) => runSetupCommand(rest, io, { signal, stoppedBy }));
   if (command !== "review" && command !== "launch" && command !== "eval") {
     io.stderr(`unknown command: ${command}\n\n${USAGE}`);

@@ -546,6 +546,28 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### The learn report
+
+`review-bot learn report` is the learn job's deterministic part (L-4 steps
+1–3): it clusters the store's finding outcomes by outcome, category, cited
+`REVIEW.md` rule and place (first directory and kind of file), and missed
+issues by place, and says for each cluster what L-4 would propose (a "Don't
+flag" or "Focus on" line, demoting to Nit, or a deterministic check). Like
+`report`, it reads only the store: no token, no network.
+
+```bash
+node src/cli/main.ts learn report --store ~/review-store --repo k8ssandra/cass-operator > learn.md
+node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --format json
+```
+
+- A cluster counts when it spans at least `--min-prs` PRs (default 3).
+  Only maintainers' replies count; contributors' are listed as not counted
+  (L-8). A `fixed` counts whoever decided it.
+- `--server-url` (default `GITHUB_SERVER_URL`, else `https://github.com`)
+  is used for links to the PRs and threads.
+- Suggested actions are only suggestions: the report proposes nothing by
+  itself. Reply reasons and paths are shown as inert code (H-51).
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,
