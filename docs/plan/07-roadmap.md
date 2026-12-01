@@ -289,7 +289,31 @@ In order, each step one change that passes typecheck and tests:
 | 4 | The check (L-5 steps 1, 3, 4): a held grep detector becomes a check script for the repository's CI with a test that makes it fail on purpose and prints how many files it checked; run in-process on the fixtures and over the default branch; stored as a check proposal | The generated check fails on the must-flag fixture and passes on the must-not-flag one; hits on the default branch are listed as probable false positives; a pattern outside the safe subset is refused |
 | 5 | Check PRs (L-5 step 5, L-8): the check, its fixtures and test added and the cited `REVIEW.md` line deleted, in one PR from `agent/review-learn/<id>`, within the learn PR budget and its no-duplicates rule | A fake GitHub: the PR adds the files and removes the line on the branch only; a check proposal already open, merged or closed is not proposed again; the propose job's permissions are unchanged |
 
+Steps 1 to 5 implemented 2026-12-01 (branch `claude/r6-checks`, on top of
+R-5's branch), tested with fakes, a local git history and pi's replay
+without a model. `review-bot learn checks` gives the census of saved
+scripts and each check candidate's scripts; `--repo-dir` adds fixtures
+from history, `--replay` replays the detector scripts on them, `--build`
+stores a check proposal; `learn propose` opens its PR. The choices are
+Q-58 to Q-63 and the "As built" notes in
+[04-learning-loop.md](04-learning-loop.md) (L-5). Not built: linter
+configuration, AST rules and Go programs as checks (Q-61); a check from a
+detector with several searches, or from a model (the `learner` drafting a
+check); editing CI from the PR (Q-63); replays and check building in the
+learn workflow (they run model-written scripts on PR content, so they run
+on a workstation, like `eval`); the merge commit as a must-not-flag head
+(Q-59); the eval corpus as a second scan (L-5 step 4 names it; there is
+no real corpus yet).
+
 Exit: at least one class of finding moved from model to CI.
+
+Status 2026-12-01: the exit is not met and cannot be checked offline. It
+needs reviews with codemode on (scripts saved), a cluster of fixed,
+mechanizable findings over 3 PRs, a detector that holds on their history,
+and a code owner merging the check PR with the check wired into CI. Until
+codemode runs on the pilot there are no saved scripts to count, so R-6's
+first question ("how many are detectors") has no answer yet either; the
+census reports it once there are.
 
 ## R-7 — Scale-out (each item eval-gated)
 
