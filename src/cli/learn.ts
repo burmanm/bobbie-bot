@@ -257,6 +257,10 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
   // One directory per repository: its learn report, its Loop A report, and the issue body (L-1).
   const written: Array<{ repo: string; dir: string }> = [];
   for (const r of repos) {
+    // A repository whose GitHub read failed is not written: its report would
+    // lack the REVIEW.md and learn-PR sections without saying so, and the
+    // publish job would overwrite its last complete issue with it.
+    if (failed.includes(r.repo)) continue;
     const dir = join(a.out, ...r.repo.split("/"), name);
     mkdirSync(dir, { recursive: true });
     const one = learnReportFor(report, r.repo);
