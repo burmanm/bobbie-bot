@@ -189,6 +189,25 @@ SHA-256 it was drafted against and the step's usage. A cluster with a
 stored proposal is not drafted again, unless it was refused
 ([Q-51](07-roadmap.md#open), [Q-52](07-roadmap.md#open)).
 
+As built (R-5 step 5, `src/core/learn-validate.ts`, `src/learn/validate.ts`,
+`review-bot learn validate`): step 6 as an eval. Each source PR is a case
+at the head of the run that published the cluster's findings there (for
+missed issues, the PR's newest run with a review), its base the merge base
+of that run's base and head. The cluster's findings are the *unwanted*
+ones (labelled `wrong` in the corpus), the same run's `fixed` findings are
+expected issues to *keep*, and missed issues with lines are expected
+issues to *find*. Variant `baseline` has the current `AGENTS.md`,
+`REVIEW.md` and `.review/` files, `candidate` the same with the edit; the
+models come from a variants file. Verdict over the reviewed runs: `fail`
+when the candidate still produces an unwanted finding in any run (for a
+demotion, as more than a Nit), loses a kept finding the baseline
+produced, or finds a missed issue in no more than half its runs;
+`inconclusive` when there is nothing to compare; else `pass`
+([Q-53](07-roadmap.md#open)). The verdict is stored in the proposal; the
+corpus, the eval report (E-5) and the verdict are written as files.
+Validation runs where `eval` runs, not in the learn workflow
+([Q-54](07-roadmap.md#open)).
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in

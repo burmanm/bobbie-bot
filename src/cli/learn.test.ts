@@ -232,3 +232,22 @@ test("draft: with a scripted learner, proposals go into the store; a second run 
     }
   });
 });
+
+test("validate: usage errors exit 2; an unknown proposal or a bad variants file exits 1 before any replay", async () => {
+  for (const args of [
+    ["validate"],
+    ["validate", "--store", "s", "--repo", "o/r", "--proposal", "xyz", "--knowledge-dir", "k", "--variants", "v", "--out", "o"],
+    ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--variants", "v", "--out", "o"],
+    ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--knowledge-dir", "k", "--variants", "v", "--out", "o", "--runs", "0"],
+    ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--knowledge-dir", "k", "--variants", "v", "--out", "o", "--repo-dir", "x"],
+  ]) {
+    const c = io();
+    assert.equal(await runLearnCommand(args, c.io, { env: {} }), 2, args.join(" "));
+  }
+  await withLearnStore(async (root) => {
+    const base = ["validate", "--store", root, "--repo", "o/r", "--knowledge-dir", root, "--out", join(root, "out")];
+    const missing = io();
+    assert.equal(await runLearnCommand([...base, "--proposal", "0123456789ab", "--variants", join(root, "v.json")], missing.io, { env: {} }), 1);
+    assert.match(missing.err.join(""), /no proposal 0123456789ab for o\/r/);
+  });
+});

@@ -195,7 +195,7 @@ test("learn proposals (R-5): one file per cluster id, idempotent, checked; ids t
     repo: "o/r",
     generatedAt: "2026-11-30T00:00:00.000Z",
     kind: "learn-proposal" as const,
-    schemaVersion: PROPOSAL_SCHEMA_VERSION,
+    schemaVersion: PROPOSAL_SCHEMA_VERSION as 1,
     name: "main",
     id: "0123456789ab",
     action: "dont-flag" as const,

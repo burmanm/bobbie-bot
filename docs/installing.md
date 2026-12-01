@@ -637,6 +637,32 @@ node src/cli/main.ts learn draft --store ~/review-store --repo k8ssandra/cass-op
 - A drafted proposal is only a file. Validation by replay and a PR are the
   next steps; the model never decides what is merged (Q-7).
 
+### Validating a proposal by replay
+
+`review-bot learn validate` replays a drafted proposal's source PRs (L-4
+step 6) the way `review-bot eval` replays a corpus
+([running-eval.md](running-eval.md)): `baseline` with the repository's
+current knowledge, `candidate` with the edited `REVIEW.md`.
+
+```bash
+node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass-operator \
+  --proposal 3f2a9c0d1e7b --knowledge-dir ~/src/cass-operator --variants learn-variants.json \
+  --out ~/learn-validate/3f2a9c0d1e7b --runs 3
+```
+
+- `--knowledge-dir` is a checkout of the default branch (only `AGENTS.md`,
+  `REVIEW.md` and `.review/` are read); its `REVIEW.md` must be the one the
+  proposal was drafted against, else draft again.
+- `--variants` names the models, as for `eval`: one variant for both
+  sides, or two (baseline first). Its `knowledge` for the repository is
+  replaced.
+- The verdict (`pass`, `fail` or `inconclusive`, with reasons) is stored in
+  the proposal; `--out` gets the corpus, the eval report (`eval.md` for the
+  PR's reviewer, E-5) and `validation.json`. Commit the store's proposal
+  file so the learn workflow can open its PR.
+- It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
+  from tokens that can write.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

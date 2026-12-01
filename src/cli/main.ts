@@ -13,8 +13,9 @@
  *                                           outcomes into the store (A-7)
  *   review-bot report --store <dir>         the Loop A report from the
  *                                           store alone (E-3)
- *   review-bot learn report --store <dir>   the learn job's clusters
- *                                           (L-4), from the store alone
+ *   review-bot learn report|draft|validate|publish
+ *                                           the learn job (L-4): clusters,
+ *                                           drafts, replay, report issue
  *   review-bot eval --corpus <file> ...     replay an eval corpus per
  *                                           variant, offline metrics (E-4)
  *
@@ -74,7 +75,11 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if ((CI_COMMANDS as readonly string[]).includes(command)) return runCi(command as CiCommand, rest, io);
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
-  if (command === "learn") return runLearnCommand(rest, io);
+  if (command === "learn") {
+    // validate replays PRs through the pipeline: the same git guard as eval (C-3a).
+    if (rest[0] === "validate") requireExplicitBareRepository(process.env);
+    return withSignals((signal) => runLearnCommand(rest, io, { signal }));
+  }
   if (command === "setup") return withSignals((signal, stoppedBy) => runSetupCommand(rest, io, { signal, stoppedBy }));
   if (command !== "review" && command !== "launch" && command !== "eval") {
     io.stderr(`unknown command: ${command}\n\n${USAGE}`);

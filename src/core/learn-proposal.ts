@@ -20,6 +20,7 @@
 import { Type, type Static } from "typebox";
 import { ClusterFinding, DRAFTABLE_ACTIONS, LEARN_ACTIONS, type LearnAction, MissedLocation } from "./learn.ts";
 import { normalizeRuleText } from "./learn-rules.ts";
+import { ProposalValidation } from "./learn-validate.ts";
 import { OUTCOMES } from "./outcomes.ts";
 import { RUN_RECORD_TOOL } from "./run-record.ts";
 import { Category } from "./schemas.ts";
@@ -113,7 +114,7 @@ export const LearnProposal = Type.Object(
       { additionalProperties: false },
     ),
     /** Set by validation by replay (L-4 step 6). */
-    validation: Type.Optional(Type.Unknown()),
+    validation: Type.Optional(ProposalValidation),
   },
   { additionalProperties: false },
 );

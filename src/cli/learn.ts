@@ -32,6 +32,10 @@ import {
 } from "../core/index.ts";
 import { listLabelled, proposalStats, readReviewMd, upsertReportIssue } from "../learn/learn-github.ts";
 import { DEFAULT_LEARNER_LIMITS, DEFAULT_MAX_DRAFTS, draftProposals } from "../learn/draft.ts";
+// validate.ts loads the replay and with it pi: imported when `validate` runs (F-7).
+import type { ValidateOptions } from "../learn/validate.ts";
+import { readVariants, VariantsError } from "../eval/variants.ts";
+import { tmpdir } from "node:os";
 import { type FetchLike, type GitHubClient, gitHubClientFromEnv } from "../platform/github-client.ts";
 import { BOT_NAME_RE, DirectoryStore, type Store } from "../store/index.ts";
 import type { Io } from "./main.ts";
@@ -66,6 +70,19 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   with a proposal is not drafted again, unless that one was
                   refused. The model gets no tools but submit_proposal, and
                   never decides what is merged (Q-7). No default model (P-4)
+  review-bot learn validate --store <dir> --repo o/r --proposal <id>
+                  --knowledge-dir <dir> --variants <file> --out <dir> [--runs 3]
+                  [--runs-dir <dir>] [--modcache <dir>] [--repo-dir o/r=<dir>] [--name main]
+                  Validation by replay (L-4 step 6): the proposal's source
+                  PRs replayed as in eval, with --knowledge-dir's REVIEW.md
+                  (the one drafted against; AGENTS.md and .review/ copied
+                  too) as variant baseline and the edited one as candidate.
+                  --variants: one variant (both sides) or two, for the
+                  models (P-4). Pass when the unwanted findings go and no
+                  fixed one is lost, or the missed issue is found in most
+                  runs; fail or inconclusive otherwise. The verdict goes
+                  into the proposal; corpus, eval report and verdict into
+                  --out. Reads PRs with gh, like eval
   review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
                   Post each issue.md under --dir (from learn report --out)
                   as that repository's report issue in --issue-repo,
@@ -80,6 +97,9 @@ const SINCE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/;
 export interface LearnDeps {
   env?: Record<string, string | undefined>;
   fetch?: FetchLike;
+  signal?: AbortSignal;
+  /** Tests: how `validate` reads a case and a merge base (default: GitHub through `gh`). */
+  validate?: Pick<ValidateOptions, "source" | "resolveBase" | "now">;
 }
 
 /** The report issue's body in a repository's output directory. */
@@ -107,6 +127,7 @@ export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = 
   if (sub === "report") return runLearnReport(rest, io, deps);
   if (sub === "publish") return runLearnPublish(rest, io, deps);
   if (sub === "draft") return runLearnDraft(rest, io, deps);
+  if (sub === "validate") return runLearnValidate(rest, io, deps);
   io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
   return 2;
 }
@@ -432,4 +453,80 @@ async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<n
   }
   io.stdout(`${JSON.stringify({ repo, stored, skipped: result.skipped }, null, 2)}\n`);
   return 0;
+}
+
+async function runLearnValidate(argv: string[], io: Io, deps: LearnDeps): Promise<number> {
+  let a;
+  try {
+    a = parseArgs({
+      args: argv,
+      options: {
+        store: { type: "string" },
+        repo: { type: "string" },
+        name: { type: "string" },
+        proposal: { type: "string" },
+        "knowledge-dir": { type: "string" },
+        variants: { type: "string" },
+        out: { type: "string" },
+        runs: { type: "string" },
+        "runs-dir": { type: "string" },
+        modcache: { type: "string" },
+        "repo-dir": { type: "string", multiple: true },
+      },
+      strict: true,
+      allowPositionals: false,
+    }).values;
+  } catch (e) {
+    io.stderr(`learn validate: ${(e as Error).message}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const name = a.name ?? "main";
+  const problems: string[] = [];
+  for (const k of ["store", "knowledge-dir", "variants", "out"] as const) if (a[k] === undefined || a[k] === "") problems.push(`--${k} is required`);
+  if (a.repo === undefined || !REPO_RE.test(a.repo)) problems.push("--repo owner/name is required");
+  if (a.proposal === undefined || !/^[0-9a-f]{12}$/.test(a.proposal)) problems.push("--proposal must be a proposal id (12 hex digits)");
+  if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
+  const runs = a.runs === undefined ? 3 : /^[1-9][0-9]?$/.test(a.runs) ? Number(a.runs) : NaN;
+  if (Number.isNaN(runs)) problems.push("--runs must be 1 to 99");
+  const repoDirs: Record<string, string> = {};
+  for (const v of a["repo-dir"] ?? []) {
+    const eq = v.indexOf("=");
+    const r = v.slice(0, eq);
+    if (eq <= 0 || !REPO_RE.test(r) || v.slice(eq + 1) === "") problems.push(`--repo-dir must be <owner/name>=<dir>: ${JSON.stringify(v)}`);
+    else repoDirs[r] = resolve(v.slice(eq + 1));
+  }
+  if (problems.length > 0) {
+    io.stderr(`learn validate: ${problems.join("; ")}\n\n${LEARN_USAGE}`);
+    return 2;
+  }
+  const store = new DirectoryStore(a.store!, name);
+  const { ValidateError, validateProposal } = await import("../learn/validate.ts");
+  try {
+    const proposal = await store.getProposal(a.repo!, a.proposal!);
+    if (proposal === undefined) throw new ValidateError(`no proposal ${a.proposal} for ${a.repo} in the store`);
+    const variants = readVariants(resolve(a.variants!));
+    const r = await validateProposal({
+      store,
+      proposal,
+      knowledgeDir: resolve(a["knowledge-dir"]!),
+      variants,
+      runsPerCase: runs,
+      outDir: resolve(a.out!),
+      runsDir: resolve(a["runs-dir"] ?? join(tmpdir(), "review-bot-runs")),
+      name,
+      ...(a.modcache === undefined ? {} : { modcache: resolve(a.modcache) }),
+      ...(Object.keys(repoDirs).length === 0 ? {} : { repoDirs }),
+      ...(deps.signal === undefined ? {} : { signal: deps.signal }),
+      ...(deps.validate ?? {}),
+      log: (l) => io.stderr(`${l}\n`),
+    });
+    io.stdout(`${JSON.stringify({ repo: a.repo, proposal: a.proposal, verdict: r.validation.verdict, reasons: r.validation.reasons, out: resolve(a.out!) }, null, 2)}\n`);
+    return 0;
+  } catch (e) {
+    if (e instanceof ValidateError || e instanceof VariantsError) {
+      io.stderr(`learn validate: ${e.message}\n`);
+      return 1;
+    }
+    throw e;
+  }
 }
