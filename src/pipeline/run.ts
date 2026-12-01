@@ -25,6 +25,7 @@ import {
   type Finding,
   FINGERPRINT_VERSION,
   fingerprintFinding,
+  foreignChanges,
   type HistorySource,
   groundFindings,
   indexDiff,
@@ -207,6 +208,8 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
   let knowledge: Knowledge | undefined;
   let method: Method | undefined;
   let scope: "full" | "incremental" = "full";
+  /** Why a run after an earlier review is full (S-1). */
+  let scopeReason: string | undefined;
   let round = 1;
   let files: FileRecord[] = [];
   const steps: StepRecord[] = [];
@@ -511,10 +514,11 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     let sinceSha: string | undefined;
     let reviewDiffText: string | undefined;
     let fullDiffText: string | undefined;
+    let fullParsed: ReturnType<typeof parseDiff> | undefined;
     if (skip === undefined) {
       fullDiffText = await timed("S-1 diff", () => o.platform.getDiff(), (d) => `${d?.length ?? 0} bytes`);
       if (fullDiffText === undefined) throw new RunFailure("the platform returned no diff");
-      const fullParsed = parseDiff(fullDiffText);
+      fullParsed = parseDiff(fullDiffText);
       skip = dependencyOnlySkip(pr, fullParsed, config.skip);
       const depsNote = skip === undefined ? dependencyLabelNote(pr, fullParsed, config.skip) : undefined;
       if (depsNote !== undefined) log(`S-1 ${depsNote}`);
@@ -523,7 +527,15 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       if (prior.lastReviewedSha !== undefined) {
         const since = prior.lastReviewedSha;
         const d = await timed("S-1 incremental diff", () => o.platform.getDiff(since), (x) => (x === undefined ? "unavailable, full review" : `${x.length} bytes`));
-        if (d !== undefined) {
+        // S-1: incremental only when the commits since are the author's own
+        // changes; a base merged in, or no diff of them, means full (scope.ts).
+        const foreign = d === undefined ? undefined : foreignChanges(fullParsed!, parseDiff(d), since);
+        if (d === undefined) {
+          scopeReason = `the changes since \`${short(since)}\` could not be read as one diff (the branch was rewritten, or the platform could not produce it), so the whole pull request is reviewed again`;
+        } else if (foreign !== undefined) {
+          scopeReason = foreign.reason;
+          log(`S-1 full review: ${foreign.reason}`);
+        } else {
           scope = "incremental";
           sinceSha = since;
           reviewDiffText = d;
@@ -544,6 +556,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         othersInline: prior.othersInline.length,
       },
       scope,
+      ...(scopeReason === undefined ? {} : { scopeReason }),
       sinceSha,
       round,
       roles: Object.fromEntries(Object.entries(config.roles).map(([k, v]) => [k, formatModel(v)])),
@@ -855,7 +868,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     partialNote = partialText;
     const summary = renderSummary({
       repo: pr.repo,
-      round: { number: round, headSha: pr.headSha, ...(sinceSha === undefined ? {} : { sinceSha }) },
+      round: { number: round, headSha: pr.headSha, ...(sinceSha === undefined ? {} : { sinceSha }), ...(scopeReason === undefined ? {} : { fullBecause: scopeReason }) },
       counts: summaryCounts(findings),
       earlier,
       preExisting,
@@ -979,6 +992,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         finishedAt: finishedAt.toISOString(),
         trigger: o.trigger ?? "dry-run",
         scope,
+        ...(scopeReason === undefined ? {} : { scopeReason }),
         round,
         ...(o.waiting === undefined ? {} : { waiting: { ...o.waiting, reviewStartedAt: startedAt.toISOString() } }),
         versions: {

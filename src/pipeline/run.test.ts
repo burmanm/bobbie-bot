@@ -555,6 +555,48 @@ describe("incremental re-run (S-1 scope, S-6, I-2 #9)", () => {
     assert.deepEqual(calls, ["reviewer", "reviewer", "verifier", "verifier", "verifier", "verifier"]);
   });
 
+  test("the base branch merged in since the last review: the whole PR is reviewed again, and the record and summary say why (S-1)", async () => {
+    const dir = copyFixture("basic");
+    // The commits since the last review carry a file the PR does not change.
+    const baseOnly = ["diff --git a/docs/base.md b/docs/base.md", "index 1111111..2222222 100644", "--- a/docs/base.md", "+++ b/docs/base.md", "@@ -1,1 +1,2 @@", " a", "+b", ""].join("\n");
+    writeFileSync(join(dir, "compare", `${PRIOR_SHA}.diff`), baseOnly, { flag: "w" });
+    const comments: PrComment[] = [
+      {
+        id: "900",
+        kind: "review",
+        author: { login: "github-actions[bot]", type: "Bot" },
+        recordedBy: "ai-review/main",
+        body: `Automated review, round 1.\n\n${encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: PRIOR_SHA, fingerprintVersion: 1 })}\n`,
+      },
+    ];
+    const { result, platform, logs } = await run({ dir, script: basicScript(), reader: (f) => withComments(f, comments) });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    assert.equal(record.run.scope, "full");
+    assert.equal(record.run.round, 2);
+    assert.match(record.run.scopeReason!, /^the commits since `fedcba9` change `docs\/base\.md` beyond the pull request's own diff/);
+    assert.ok(logs.some((l) => l.startsWith("S-1 full review: ")));
+    assert.ok(record.run.files.some((f) => f.path === STORE), "the PR's own files are reviewed");
+    assert.ok(!record.run.files.some((f) => f.path === "docs/base.md"), "the base's change is not");
+    assert.match(platform.output.review!.body, /^Automated review, round 2\. It covers all of `89abcde`: the commits since `fedcba9` change `docs\/base\.md`/);
+  });
+
+  test("no diff of the commits since the last review (a force push): full, with the reason", async () => {
+    const comments: PrComment[] = [
+      {
+        id: "900",
+        kind: "review",
+        author: { login: "github-actions[bot]", type: "Bot" },
+        recordedBy: "ai-review/main",
+        body: encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: "1".repeat(40), fingerprintVersion: 1 }),
+      },
+    ];
+    const { result } = await run({ script: basicScript(), reader: (f) => withComments(f, comments) });
+    const record = readRecord(result);
+    assert.equal(record.run.scope, "full");
+    assert.match(record.run.scopeReason!, /could not be read as one diff \(the branch was rewritten/);
+  });
+
   test("re-running on an already reviewed head is skipped (C-1 idempotent)", async () => {
     const comments: PrComment[] = [
       {

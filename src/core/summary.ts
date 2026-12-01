@@ -49,7 +49,8 @@ export interface PreExistingItem {
 export interface SummaryParts {
   /** owner/name of the reviewed repository: only its issue URLs stay live (H-51). */
   repo?: string;
-  round?: { number: number; headSha: string; sinceSha?: string };
+  /** `fullBecause`: why a round after the first reviews the whole PR again (S-1). */
+  round?: { number: number; headSha: string; sinceSha?: string; fullBecause?: string };
   counts: SummaryCounts;
   earlier?: { stillOpen: EarlierFinding[]; verifiedFixed: EarlierFinding[] };
   preExisting?: PreExistingItem[];
@@ -161,7 +162,9 @@ export function renderSummary(p: SummaryParts): string {
   if (p.round) {
     const range = p.round.sinceSha
       ? `the changes since \`${short(p.round.sinceSha)}\` up to \`${short(p.round.headSha)}\``
-      : `\`${short(p.round.headSha)}\``;
+      : p.round.fullBecause !== undefined
+        ? `all of \`${short(p.round.headSha)}\`: ${labelled(p.round.fullBecause.replace(/\.$/, ""))}`
+        : `\`${short(p.round.headSha)}\``;
     blocks.push(`Automated review, round ${p.round.number}. It covers ${range}.`);
   }
 

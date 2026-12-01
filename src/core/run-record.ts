@@ -127,6 +127,8 @@ export const RunInfo = Type.Object({
   finishedAt: Type.Optional(Type.String()),
   trigger: Type.String(),
   scope: Type.Enum(["full", "incremental"] as const),
+  /** Why a run after an earlier review is full rather than incremental (S-1), when the bot chose it. */
+  scopeReason: Type.Optional(Type.String()),
   round: Type.Integer({ minimum: 1 }),
   /** A-6 Waiting: absent when the run was not started by the CI gate (local runs). */
   waiting: Type.Optional(Waiting),

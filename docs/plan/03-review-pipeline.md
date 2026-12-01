@@ -49,6 +49,16 @@ with tools.
   skip or narrow a review.
 - Scope: **full** (first run or base changed) or **incremental** (only
   `lastReviewedSha..head`, plus re-checking earlier open findings; I-2 #9).
+  As built (R-4 step 1, `src/core/scope.ts`): "base changed" is read from
+  the two diffs the run already has, with no merge-base call. The run is
+  incremental only when every change since the last reviewed head is also a
+  change of the PR's own diff: a file the PR's diff does not touch, or a
+  line the commits since add that the PR's diff does not add, means the
+  base was merged in. A revert to the base's content looks the same and
+  also gives a full review; lines the base only removes are not seen
+  ([Q-41](07-roadmap.md#open)). A full round after the first says why in
+  the summary's first line and in the record (`run.scopeReason`), also when
+  the platform had no diff of the commits since (a force push).
 - Skip conditions (configurable): draft, `deps`-labelled dependency-only
   PRs, opt-out label, `round-cap` label, repository has no `REVIEW.md`
   ([A-5](02-architecture.md#a-5--knowledge-sources)). A skip completes the
