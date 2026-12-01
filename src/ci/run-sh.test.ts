@@ -76,6 +76,8 @@ function run(s: ReturnType<typeof setup>, env: Record<string, string>, mode = "r
       "bash",
       [join(actionDir, "run.sh"), mode],
       {
+        // The workspace: relative inputs (store-dir) resolve here.
+        cwd: s.dir,
         env: {
           PATH: `${s.bin}:${process.env.PATH ?? "/usr/bin:/bin"}`,
           RUNNER_TEMP: s.dir,
@@ -191,6 +193,32 @@ test("complete-check and remove-label validate their inputs", async () => {
   assert.deepEqual(ok.calls.at(-1)!.slice(-8), ["complete-check", "--repo", "k8ssandra/cass-operator", "--name", "main", "--head-sha", "a".repeat(40), "--outcome", "cancelled"].slice(-8));
   assert.equal((await run(s, { RB_COMMAND: "remove-label" })).code, 2);
   assert.equal((await run(s, { RB_COMMAND: "nope" })).code, 2);
+});
+
+test("harvest (A-7): GH_TOKEN by name, only the store directory mounted read-write, inputs validated", async () => {
+  const s = setup();
+  const ok = await run(s, { RB_COMMAND: "harvest", RB_STORE_DIR: "reports/review-bot", RB_SINCE: "2026-11-01T00:00:00Z", RB_PR: "7" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.ok(flagValues(argv, "-e").includes("GH_TOKEN"));
+  assert.ok(!argv.join(" ").includes("ghs_secret_github_token"));
+  const mounts = flagValues(argv, "-v");
+  assert.deepEqual(mounts, [`${join(s.dir, "reports", "review-bot")}:/store`]);
+  assert.ok(existsSync(join(s.dir, "reports", "review-bot")));
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), [
+    "harvest", "--store", "/store", "--repo", "k8ssandra/cass-operator", "--name", "main",
+    "--workflow", ".github/workflows/review-bot.yml", "--since", "2026-11-01T00:00:00Z", "--pr", "7",
+  ]);
+  for (const bad of [
+    { RB_STORE_DIR: "" },
+    { RB_STORE_DIR: "/abs" },
+    { RB_STORE_DIR: "reports/../x" },
+    { RB_STORE_DIR: "s", RB_SINCE: "yesterday" },
+    { RB_STORE_DIR: "s", RB_WORKFLOW: "../x.yml" },
+    { RB_STORE_DIR: "s", RB_PR: "x" },
+  ]) {
+    assert.equal((await run(s, { RB_COMMAND: "harvest", ...bad })).code, 2, JSON.stringify(bad));
+  }
 });
 
 test("gate: CI-wait inputs become flags; --ignore-ci only on a manual dispatch; bad values refused", async () => {

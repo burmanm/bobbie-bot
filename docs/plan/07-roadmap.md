@@ -107,6 +107,23 @@ completes its check and leaves a record.
   request, human review until merge). Weekly aggregate table in the report
   issue.
 
+Started 2026-12-01 before R-2's exit was met: the pilot's PR volume is too
+low for its acceptance runs to change the order of work, so issues found
+there are fixed as they come.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Outcome records and the store: L-2's signals as pure code in `core`; `Store` with a directory implementation for a reports repository ([A-7](02-architecture.md#a-7--store)) | Every L-2 row the harvest can detect has a test. Storing the same records twice changes no file. Nothing from a thread reply counts unless a person wrote it; a marker counts only on a comment a run record lists |
+| 2 | `review-bot harvest` and its workflow: run-record artifacts since the last harvest, review threads, writes to the store ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected)) | A fake GitHub with two PRs harvested twice gives the same store. The job has only `actions: read` and `pull-requests: read` on the reviewed repository and executes nothing from a PR or an artifact |
+| 3 | Per-PR metrics record ([O-1](10-metrics.md#o-1--what-is-measured)): runs, rounds, cost, findings and outcomes, human comments, missed findings, timings | Each per-PR row of O-1 has a test on a fixture timeline |
+| 4 | Loop A report: outcome shares, rounds-to-pass, weekly aggregates from the store, as Markdown and JSON ([E-3](05-evaluation.md#e-3--metrics)) | The report is rebuilt from the store alone, and its text is inert (H-51) |
+| 5 | Eval: corpus manifest in `evals/`, `review-bot eval` replay with a capturing platform, mechanical diff, offline metrics ([E-2](05-evaluation.md#e-2--corpus), [E-4](05-evaluation.md#e-4--replay-harness)) | A fixture corpus replayed with the scripted model gives E-3's four numbers; two variants give "newly hit" and "no longer hit" |
+
+Steps 1 and 2 implemented 2026-12-01 (branch `r3-measurement`); the
+harvest has not run against GitHub yet.
+
 Exit: baseline numbers on the eval set; the acceptance procedure
 ([E-5](05-evaluation.md#e-5--acceptance-procedure)) is usable.
 

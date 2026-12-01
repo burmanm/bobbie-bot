@@ -196,6 +196,14 @@ Store implementations behind one interface:
 | **Reports repository per organization** (default) — one JSON file per record, committed by the harvest job | Matches the review process's cheapest reporting option and its rule that nothing is shared across organizations. No infrastructure |
 | Object storage bucket | Organizations that prefer it, or when volume outgrows a git repository |
 
+As built (R-3 steps 1–2): the reports repository holds, per reviewed
+repository and reviewer, `runs/pr-<N>/<run id>-<hash>.json` (content-
+addressed, so a re-run attempt that shares a run ID is kept and a repeated
+harvest writes nothing), `outcomes/pr-<N>.json` (rewritten while the PR
+changes), and `harvest.json` (the artifact cursor and the PRs still open).
+The harvest takes an artifact only from the review workflow file on an
+event that runs the base branch's copy of it (H-77).
+
 If the store is unavailable, nothing on a PR is affected, and the findings
 themselves are still recoverable from GitHub comments. What would be lost is
 only the dropped findings and cost data for runs older than artifact

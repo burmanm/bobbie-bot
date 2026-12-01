@@ -388,6 +388,56 @@ time, idle and turn limits and the run has a spend cap.
   one run record per check it completed. Its `run.result.skipKind` says
   which, and it has no model steps.
 
+## Harvest: run records and outcomes (R-3)
+
+The review job keeps its records only as workflow artifacts, which expire
+(90 days by default). The harvest workflow copies them into a **reports
+repository**, one per organization, and stores what happened to each
+published finding (A-7, L-2). It runs no model, posts nothing on PRs and
+checks out nothing from them.
+
+1. Create the reports repository in the same owner as the reviewed
+   repository, for example `review-reports`, with a default branch.
+2. Install a GitHub App on that repository only, with **Contents: write**.
+   It can be the review App if that is acceptable to you; a separate App
+   keeps write access to the reports away from the review job.
+3. Copy `workflows/review-bot-harvest.yml` to
+   `.github/workflows/review-bot-harvest.yml` (the sync tool does this) and
+   set the action's commit SHA as in the review workflow.
+4. Set:
+
+| Name | Kind | Meaning |
+|---|---|---|
+| `REVIEW_BOT_REPORTS_REPO` | variable | The reports repository's name (without owner). Unset: the job does not run |
+| `REVIEW_BOT_REPORTS_APP_ID` | variable | The App from step 2 |
+| `REVIEW_BOT_REPORTS_APP_PRIVATE_KEY` | secret | Its private key |
+| `REVIEW_BOT_HARVEST` | variable | `off` stops the job without a PR (L-8) |
+
+It runs daily, when a PR closes, and by hand (with an optional `since` time
+to backfill, up to the artifacts' retention). Each run:
+
+- lists this repository's artifacts named
+  `review-bot-record-<name>-…` since the last harvest, and takes only those
+  uploaded by `.github/workflows/review-bot.yml` on `pull_request_target`,
+  `workflow_run`, `status`, `schedule` or `workflow_dispatch`. Anything else
+  with that name, for example from a fork PR's own `pull_request` workflow,
+  is refused and listed in the log (H-77);
+- reads the review threads of every PR it found records for, and of PRs
+  that were open last time, and derives each finding's outcome: a reply
+  starting `[wrong]`, `[intentional]` or `[not-worth-it]` by a person; the
+  bot's own "Verified fixed"; a thread resolved after its lines changed
+  (`fixed`) or without a change (`unlabelled`). Open threads have none yet;
+- writes, under `review-bot/<owner>/<repo>/<name>/` in the reports
+  repository: `runs/pr-<N>/<run id>-<hash>.json` (with `.scripts.json` when
+  codemode ran), `outcomes/pr-<N>.json` and `harvest.json`, the cursor;
+- commits and pushes only when something changed.
+
+The job's `GITHUB_TOKEN` has `actions: read` and `pull-requests: read` on
+the reviewed repository; the reports App token is used by the checkout and
+the push steps only and never reaches the container. Run records can quote
+PR code (in saved scripts) and hold review text, so give the reports
+repository the visibility of the most private repository it collects from.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

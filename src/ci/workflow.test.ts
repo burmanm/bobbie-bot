@@ -315,3 +315,63 @@ test("the agent directory (F-7, D-19): fetched by the gate, never from the PR, h
   assert.equal(wf.jobs.review!.permissions?.contents, undefined);
   assert.doesNotMatch(wfText, /actions\/checkout/);
 });
+
+// ---- the harvest workflow (A-7, O-2, L-8) ----------------------------------
+
+const harvestText = read("workflows/review-bot-harvest.yml");
+const harvestWf = parse(harvestText) as {
+  on: Record<string, unknown> & { pull_request_target: { types: string[] }; schedule: Array<{ cron: string }> };
+  permissions: Record<string, string>;
+  concurrency: { group: string; "cancel-in-progress": boolean };
+  jobs: Record<string, Job & { if?: string }>;
+};
+
+test("harvest: read-only token on the reviewed repository, scheduled, on PR close and by hand, with a kill switch", () => {
+  assert.deepEqual(harvestWf.permissions, {});
+  assert.deepEqual(Object.keys(harvestWf.jobs), ["harvest"]);
+  const job = harvestWf.jobs.harvest!;
+  assert.deepEqual(job.permissions, { actions: "read", "pull-requests": "read" });
+  assert.ok(job["timeout-minutes"] !== undefined);
+  assert.match(job.if!, /vars\.REVIEW_BOT_HARVEST != 'off'/);
+  assert.deepEqual(Object.keys(harvestWf.on).sort(), ["pull_request_target", "schedule", "workflow_dispatch"]);
+  assert.deepEqual(harvestWf.on.pull_request_target.types, ["closed"]);
+  assert.equal(harvestWf.concurrency["cancel-in-progress"], false);
+});
+
+test("harvest: the container gets only GITHUB_TOKEN and the store directory; the reports token stays in checkout and push", () => {
+  const steps = harvestWf.jobs.harvest!.steps;
+  const h = steps.find((s) => s.id === "harvest")!;
+  assert.match(h.uses!, ACTION);
+  assert.equal(h.with?.command, "harvest");
+  assert.equal(h.with?.token, "${{ github.token }}");
+  assert.equal(h.with?.["store-dir"], "reports/review-bot");
+  assert.ok(!JSON.stringify(h).includes("steps.reports"), "the reports token reaches the harvest step");
+  const declared = new Set(Object.keys(action.inputs));
+  for (const k of Object.keys(h.with ?? {})) assert.ok(declared.has(k), `undeclared action input ${k}`);
+
+  const co = steps.find((s) => s.id === "checkout")!;
+  assert.equal(co.with?.["persist-credentials"], false);
+  assert.equal(co.with?.repository, "${{ github.repository_owner }}/${{ vars.REVIEW_BOT_REPORTS_REPO }}");
+  assert.equal(co.with?.path, "reports");
+  // Nothing of the PR is checked out.
+  assert.doesNotMatch(harvestText, /pull_request\.head|github\.head_ref/);
+
+  const app = steps.find((s) => s.id === "reports")!;
+  assert.equal(app.with?.repositories, "${{ vars.REVIEW_BOT_REPORTS_REPO }}");
+  assert.equal(app.with?.["permission-contents"], "write");
+  assert.deepEqual(
+    Object.keys(app.with ?? {}).filter((k) => k.startsWith("permission-")),
+    ["permission-contents"],
+  );
+  const push = steps.at(-1)!;
+  assert.equal(push.env?.REPORTS_TOKEN, "${{ steps.reports.outputs.token }}");
+  assert.match(push.if!, /always\(\)/);
+});
+
+test("harvest: every action pinned by SHA; no expression in a script", () => {
+  for (const s of harvestWf.jobs.harvest!.steps) {
+    if (s.uses) assert.ok(PINNED.test(s.uses) || ACTION.test(s.uses), `not pinned by SHA: ${s.uses}`);
+    assert.ok(s.run === undefined || !s.run.includes("${{"), String(s.name));
+  }
+  execFileSync("bash", ["-n"], { input: harvestWf.jobs.harvest!.steps.at(-1)!.run! });
+});

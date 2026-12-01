@@ -64,6 +64,22 @@ share means noise.
 Each harvested item becomes an **outcome** record:
 `{fingerprint, runId, outcome, actor role, reason?, at}`.
 
+As built (R-3 step 1, `src/core/outcomes.ts`): one record per *published*
+finding, stored per PR and rewritten while the PR changes. `outcome` is
+absent while the thread is open. Besides the fields above it keeps the
+thread root's comment ID, tag, category, anchor, `ruleRefs`,
+`mechanizable`, the thread's resolved and outdated state, 👍/👎 counts on
+the root, which signal decided, and whether the actor is the PR's author.
+Actor roles are `maintainer` (author association OWNER, MEMBER or
+COLLABORATOR), `contributor` and `bot`; logins are not stored
+([O-4](10-metrics.md#o-4--what-these-numbers-are-not)). The latest explicit
+signal (a person's prefix reply, the bot's "Verified fixed") wins; without
+one, a resolved thread whose lines changed (GitHub `isOutdated`, which also
+covers a committed suggestion) is `fixed`, and any other resolved thread is
+`unlabelled`. GitHub does not timestamp a resolution, so `at` is then the
+thread's last comment. A marker counts only on a Bot-authored root that a
+stored run record lists among its published comments (H-50, H-77).
+
 ## L-3 — Where a lesson lands
 
 Cheapest effective place first; this is RP §5.3's order.

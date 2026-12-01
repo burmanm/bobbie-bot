@@ -266,6 +266,46 @@ export class GitHubClient {
     return (await this.request<T>("GET", path, o)).data;
   }
 
+  /**
+   * A binary that GitHub serves as a redirect to storage (a workflow
+   * artifact's zip). The token goes only with the API request; the redirect
+   * target, which must be https, is fetched without it. At most `maxBytes`
+   * are read. Transient failures are retried like any GET.
+   */
+  async download(path: string, maxBytes: number): Promise<Buffer> {
+    const url = this.url(path);
+    const shown = GitHubClient.show(path);
+    for (let attempt = 1; ; attempt++) {
+      const last = attempt >= this.maxAttempts;
+      try {
+        const res = await this.fetchImpl(url, {
+          method: "GET",
+          redirect: "manual",
+          headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${this.token}`, "User-Agent": "review-bot", "X-GitHub-Api-Version": "2022-11-28" },
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+        let body: Response = res;
+        if (res.status >= 300 && res.status < 400) {
+          await res.body?.cancel().catch(() => {});
+          const location = res.headers.get("location");
+          if (location === null) throw new GitHubApiError("GET", shown, res.status, "redirect without a location");
+          const target = new URL(location, url);
+          if (target.protocol !== "https:" && target.origin !== this.origin) throw new GitHubApiError("GET", shown, res.status, "redirect to a non-https location");
+          body = await this.fetchImpl(target.href, { method: "GET", headers: { "User-Agent": "review-bot" }, signal: AbortSignal.timeout(this.timeoutMs) });
+        }
+        if (!body.ok) {
+          await body.body?.cancel().catch(() => {});
+          throw new GitHubApiError("GET", shown, body.status, "download failed");
+        }
+        return await readCapped(body, maxBytes, shown);
+      } catch (e) {
+        const transient = !(e instanceof GitHubApiError) || TRANSIENT.has(e.status);
+        if (!transient || e instanceof DownloadTooLargeError || last) throw e;
+        await this.backoff(attempt, `GET ${shown} ${(e as Error).message}`);
+      }
+    }
+  }
+
   /** All items of a list endpoint, following `Link: rel="next"` (bounded). */
   async paginate<T>(path: string, maxPages = 100): Promise<T[]> {
     const out: T[] = [];
@@ -326,4 +366,31 @@ export function gitHubClientFromEnv(
     ...(env.GITHUB_API_URL ? { apiUrl: env.GITHUB_API_URL } : {}),
     ...(env.GITHUB_GRAPHQL_URL ? { graphqlUrl: env.GITHUB_GRAPHQL_URL } : {}),
   });
+}
+
+export class DownloadTooLargeError extends GitHubApiError {
+  override name = "DownloadTooLargeError";
+}
+
+async function readCapped(res: Response, maxBytes: number, shown: string): Promise<Buffer> {
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new DownloadTooLargeError("GET", shown, res.status, `larger than ${maxBytes} bytes`);
+  }
+  if (res.body === null) return Buffer.alloc(0);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const reader = res.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new DownloadTooLargeError("GET", shown, res.status, `larger than ${maxBytes} bytes`);
+    }
+    chunks.push(Buffer.from(value));
+  }
+  return Buffer.concat(chunks);
 }
