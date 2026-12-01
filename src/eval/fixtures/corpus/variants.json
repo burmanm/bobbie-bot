@@ -1,0 +1,14 @@
+{
+  "variants": [
+    {
+      "name": "baseline",
+      "description": "Scripted model, baseline answers.",
+      "scripts": "scripts/baseline"
+    },
+    {
+      "name": "candidate",
+      "description": "Scripted model, candidate answers.",
+      "scripts": "scripts/candidate"
+    }
+  ]
+}

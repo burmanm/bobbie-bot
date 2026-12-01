@@ -138,6 +138,17 @@ not post it to its report issue yet, and the per-`REVIEW.md`-line outcome
 mix of E-3 needs the learn job's clustering (L-4). The Prometheus series a
 later `MetricsSink` exports are named in
 [O-5](10-metrics.md#o-5--prometheus-series); the delivery is Q-26.
+Step 5 implemented 2026-12-01: `review-bot eval` replays a corpus manifest
+(format in [`evals/README.md`](../../evals/README.md)) through the real
+pipeline for each variant of a variants file, with a platform that captures
+the would-be reviews, and writes E-3's four numbers per variant and each
+variant's diff against the baseline as JSON (`kind: "eval"`) and inert
+Markdown; its definitions are in
+[05-evaluation.md](05-evaluation.md#e-3--metrics) ("As built", E-2, E-3,
+E-4) and the how-to in [running-eval.md](../running-eval.md). Tested on a
+three-case fixture corpus with the scripted model only. Left for later: a
+real corpus in `evals/`, a knowledge git ref as a variant input, running
+cases in parallel, and the learn job's use of the replay (L-4 step 6).
 
 Step 6 exists because an ACP agent reports usage only if it sends it over
 ACP (`usage` on the prompt response, `usage_update` for cost). Without it
@@ -148,6 +159,12 @@ after the step, on the machine that ran it.
 
 Exit: baseline numbers on the eval set; the acceptance procedure
 ([E-5](05-evaluation.md#e-5--acceptance-procedure)) is usable.
+
+Status 2026-12-01: the acceptance procedure's tooling is usable, since
+`review-bot eval` gives the report and diff E-5 step 3 attaches to a PR.
+The exit is not met: there is no real corpus yet (the cass-operator audit
+cases and the seed dry-run PRs need owner-confirmed locations, E-2), and no
+replay with a real model has run, so there are no baseline numbers.
 
 Placed before further pipeline work on purpose: everything after this is
 justified by it.

@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "name": "fixture-corpus",
+  "description": "Three local fixture PRs for the eval harness's own tests. Not a measure of review quality.",
+  "cases": [
+    {
+      "id": "store-reset",
+      "kind": "known-bad",
+      "source": { "fixture": "prs/store-reset" },
+      "origin": { "kind": "fixture" },
+      "expected": [
+        {
+          "id": "put-nil-map",
+          "path": "pkg/store/store.go",
+          "startLine": 30,
+          "endLine": 32,
+          "tag": "important",
+          "category": "correctness",
+          "description": "Put after Reset writes to a nil map and panics."
+        }
+      ]
+    },
+    {
+      "id": "cache-ttl",
+      "kind": "known-bad",
+      "splits": ["held-out"],
+      "source": { "fixture": "prs/cache-ttl" },
+      "origin": { "kind": "fixture" },
+      "expected": [
+        {
+          "id": "expiry-inverted",
+          "path": "pkg/cache/cache.go",
+          "startLine": 24,
+          "tag": "important",
+          "category": "correctness",
+          "description": "Get treats fresh entries as expired and expired ones as fresh: the comparison is inverted."
+        }
+      ]
+    },
+    {
+      "id": "greet-clean",
+      "kind": "known-clean",
+      "source": { "fixture": "prs/greet-clean" },
+      "origin": { "kind": "clean" }
+    }
+  ]
+}

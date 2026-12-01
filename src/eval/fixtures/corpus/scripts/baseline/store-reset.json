@@ -1,0 +1,54 @@
+{
+  "reviewer": [
+    {
+      "toolCalls": [
+        {
+          "name": "report_finding",
+          "arguments": {
+            "traced": [],
+            "assumed": [],
+            "mechanizable": {
+              "possible": false
+            },
+            "confidence": 0.8,
+            "tag": "important",
+            "category": "correctness",
+            "locations": [
+              {
+                "path": "pkg/store/store.go",
+                "startLine": 31,
+                "endLine": 31
+              },
+              {
+                "path": "pkg/store/store.go",
+                "startLine": 26,
+                "endLine": 26
+              }
+            ],
+            "title": "Put after Reset panics on a nil map",
+            "body": "Reset sets s.items to nil, and Put writes to s.items without re-creating it. Any caller that calls Put after Reset panics.",
+            "evidence": [
+              {
+                "root": "head",
+                "path": "pkg/store/store.go",
+                "startLine": 26,
+                "endLine": 26,
+                "quote": "s.items = nil"
+              },
+              {
+                "root": "head",
+                "path": "pkg/store/store.go",
+                "startLine": 31,
+                "endLine": 31,
+                "quote": "s.items[key] = value"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reviewed every file in the change map."
+    }
+  ]
+}

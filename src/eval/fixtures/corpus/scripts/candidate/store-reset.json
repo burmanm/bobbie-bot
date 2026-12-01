@@ -1,0 +1,42 @@
+{
+  "reviewer": [
+    {
+      "toolCalls": [
+        {
+          "name": "report_finding",
+          "arguments": {
+            "traced": [],
+            "assumed": [],
+            "mechanizable": {
+              "possible": false
+            },
+            "confidence": 0.8,
+            "tag": "nit",
+            "category": "docs",
+            "locations": [
+              {
+                "path": "pkg/store/store.go",
+                "startLine": 29,
+                "endLine": 29
+              }
+            ],
+            "title": "Put's comment does not say what happens after Reset",
+            "body": "Callers cannot tell from the comment whether Put works after Reset.",
+            "evidence": [
+              {
+                "root": "head",
+                "path": "pkg/store/store.go",
+                "startLine": 29,
+                "endLine": 29,
+                "quote": "// Put stores value under key"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "text": "Reviewed every file in the change map."
+    }
+  ]
+}

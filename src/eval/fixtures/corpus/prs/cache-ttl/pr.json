@@ -1,0 +1,13 @@
+{
+  "repo": "example/cache",
+  "number": 7,
+  "title": "cache: add Get and Set",
+  "body": "## Intent\nAdd `Get` and `Set` with expiry.\n",
+  "author": { "login": "dev", "type": "User" },
+  "labels": [],
+  "draft": false,
+  "baseSha": "1111111111111111111111111111111111111111",
+  "headSha": "2222222222222222222222222222222222222222",
+  "baseRef": "main",
+  "headRef": "get-set"
+}

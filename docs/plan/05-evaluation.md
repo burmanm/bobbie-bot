@@ -67,6 +67,23 @@ only for the accept/reject decision), split by time so held-out is newer.
 While the set is small — it will be for months — every case is in both, and
 that limitation is stated in every report.
 
+As built (R-3 step 5, `src/core/eval-corpus.ts`, format in
+[`evals/README.md`](../../evals/README.md)): a manifest is one JSON file
+(`schemaVersion: 1`) with a corpus `name` and its `cases`. Each case has an
+`id`, a `kind` (`known-bad` with at least one expected issue, or
+`known-clean` with none) and a `source`: a PR on GitHub (`repo`, `number`,
+`baseSha`, `headSha`, optional `asOf`) or a local fixture directory in the
+`--fixture` layout. An expected issue is a head-side `path`, `startLine`
+(and `endLine`), a `tag`, an optional `category` and a short
+`description`. `splits` defaults to both; `origin` names the E-2 source and
+who confirmed the bug. Verdicts are `labels` keyed by the finding's
+fingerprint (A-4), which is stable across runs and variants: `matches` or
+`not-a-match` an expected issue, `wrong`, `correct`. The replay checks a PR
+case's `baseSha` against the merge base it computes and fails the run
+before any model call when they differ. E-2's per-case "knowledge SHA" is
+not a field: a case reads knowledge from its base tree (D-7), and a
+knowledge version under test is a directory in a variant.
+
 ## E-3 — Metrics
 
 Offline, four headline numbers (from agentrun's code-review case study):
@@ -92,6 +109,32 @@ Rules:
   ([E-0](#e-0--what-is-in-the-bot-and-what-is-not)). Verdicts can be written
   back into the case file as labels, so the next replay's mechanical report
   is more accurate.
+
+As built (R-3 step 5, `src/core/eval.ts`), where the table leaves a
+choice:
+
+- *Run status*: `reviewed` when the check concluded `success` and the run
+  was not cut short (`partial`, deadline reached); `skipped` when the
+  pipeline skipped the PR; otherwise `failed`, including a run with no
+  record. Only a reviewed run hits anything. Every run counts in the
+  denominators and in cost.
+- *Hit*: a published finding (record status `published`) any of whose
+  locations, the anchor or another instance, is on the expected issue's
+  path with overlapping lines. No tolerance: an issue wider than one line
+  gives its own range. A `matches` label makes the finding a hit for that
+  issue wherever it is; `not-a-match` and `wrong` make it none.
+- *Known-bad hit*: known-bad case-runs in which at least one expected issue
+  was hit, over all known-bad case-runs (the mean per-run share).
+- *Important hit*: issue-runs of expected Important issues hit by an
+  **Important** finding, over all such issue-runs. A Nit at the right place
+  counts for known-bad hit only.
+- *Findings on known-clean*: published Important findings there, summed
+  over runs and also given per replay (divided by the runs per case), with
+  how many clean cases had any. A finding labelled `correct` is left out.
+- *Cost*: per run, the record's spend and the harness's wall time; mean
+  and nearest-rank p95. A run with a step that reported no usage makes the
+  spend a lower bound (`≥`), and the count is shown.
+- The report shows every run, and "k of N" per expected issue per variant.
 
 Online, from harvest ([L-2](04-learning-loop.md#l-2--signals)) — these are
 RP §2's "automated finding outcomes" and Phase 5 exit criteria:
@@ -133,6 +176,43 @@ For testing the pipeline's own logic, pi's scripted model provider feeds
 canned tool calls through the real SDK step, extension and guard. That
 proves execution behaviour, not review quality, and is never used to
 produce metrics.
+
+As built (R-3 step 5, `src/eval/`, `src/cli/eval.ts`; how-to in
+[running-eval.md](../running-eval.md)):
+
+    review-bot eval --corpus <manifest> --variants <file> --out <dir>
+                    [--runs 3] [--baseline <variant>] [--split tune|held-out] [--case <id>]...
+
+- *Variants* are a JSON file rather than flags, so one command replays
+  baseline and candidates side by side (E-5: "one command, one report").
+  A variant sets what the `review` flags would: the role → model map,
+  thinking and OpenRouter providers, the agent directory, ACP agents, a
+  method directory (`pi-review/` with the skill and prompts under test),
+  per-repository knowledge directories and guidelines, the cost cap and run
+  timeout. The first variant is the baseline unless `--baseline` names
+  another; every other variant is diffed against it. A knowledge *git ref*
+  is not an input: give the directory.
+- *Capturing platform*: the dry-run platform, with the bot's own earlier
+  comments on the PR hidden, so every replay is a first-round full review;
+  otherwise a finding already posted live would be deduplicated away and
+  look like a miss. People's comments as of the head stay. Drafts are
+  reviewed; skip labels and paths still apply.
+- *Output*, in `--out` (new or empty): `eval.json` (`kind: "eval"`, the
+  shared envelope), `eval.md` (also on stdout, inert, H-51), and per
+  variant and case `run-<n>.review.json` (the captured review in GitHub
+  payload shape) and `run-<n>.record.json`. Run directories go to a fresh
+  `eval-*` directory under `--runs-dir`. The exit code says whether the
+  eval ran, never whether a variant is better.
+- *Diff*, per expected issue: newly hit (0 runs → some), no longer hit
+  (some → 0), hit in fewer or more runs (by share of runs). Per case, by
+  fingerprint over reviewed runs: new and gone Important findings on
+  known-clean cases, and every published finding that appeared,
+  disappeared or moved (same fingerprint, other anchor).
+- Runs go one at a time. The dependency source cache is off unless
+  `--modcache` is given, so a replay does not depend on the machine.
+- A variant with `scripts` uses the scripted provider, one script per case.
+  It exists to test the harness (the fixture corpus in
+  `src/eval/fixtures/corpus/`), and the report says so above the numbers.
 
 ## E-5 — Acceptance procedure
 

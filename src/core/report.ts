@@ -386,7 +386,7 @@ export function buildReport(input: ReportInput): LoopReport {
 // ---- Markdown ------------------------------------------------------------------
 
 /** A store string as one inert code span, safe in a table cell (H-51). */
-function untrusted(s: string): string {
+export function untrustedCell(s: string): string {
   const cut = s.length > MAX_SHOWN ? `${s.slice(0, MAX_SHOWN)}…` : s;
   // GitHub splits a table row at a pipe even inside a code span.
   return codeSpan(cut.replace(/\|/g, "¦"));
@@ -394,7 +394,7 @@ function untrusted(s: string): string {
 
 const DASH = "–";
 
-function duration(ms: number): string {
+export function formatMs(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s}s`;
   const m = Math.round(s / 60);
@@ -404,7 +404,7 @@ function duration(ms: number): string {
   return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
-function money(usd: number | undefined, lowerBound: boolean): string {
+export function formatUsd(usd: number | undefined, lowerBound: boolean): string {
   if (usd === undefined) return DASH;
   return `${lowerBound ? "≥" : ""}${usd < 1 ? usd.toFixed(3) : usd.toFixed(2)} USD`;
 }
@@ -417,7 +417,7 @@ function row(cells: readonly string[]): string {
   return `| ${cells.join(" | ")} |`;
 }
 
-function table(head: readonly string[], rows: ReadonlyArray<readonly string[]>): string[] {
+export function markdownTable(head: readonly string[], rows: ReadonlyArray<readonly string[]>): string[] {
   return [row(head), row(head.map(() => "---")), ...rows.map(row), ""];
 }
 
@@ -427,8 +427,8 @@ function weeklyCells(a: Aggregate): string[] {
     String(a.prs.merged),
     String(a.prs.closed),
     pair(a.roundsToPass, String),
-    money(a.cost.perPr, low),
-    money(a.cost.perImportant, low),
+    formatUsd(a.cost.perPr, low),
+    formatUsd(a.cost.perImportant, low),
     num(a.findings.perRound),
     a.nothingToFix.reviewed === 0 ? DASH : `${pct(a.nothingToFix.share)} (${a.nothingToFix.prs} of ${a.nothingToFix.reviewed})`,
     num(a.missed.perPr),
@@ -452,13 +452,13 @@ function outcomeCells(a: Aggregate): string[] {
 function timingCells(a: Aggregate): string[] {
   const t = a.timingsMs;
   return [
-    pair(t.timeToFirstBotReview, duration),
-    pair(t.botPhase, duration),
-    pair(t.timeToHumanRequest, duration),
-    pair(t.authorTurnaround, duration),
-    pair(t.humanReview, duration),
-    pair(t.timeToFirstHumanReview, duration),
-    pair(t.total, duration),
+    pair(t.timeToFirstBotReview, formatMs),
+    pair(t.botPhase, formatMs),
+    pair(t.timeToHumanRequest, formatMs),
+    pair(t.authorTurnaround, formatMs),
+    pair(t.humanReview, formatMs),
+    pair(t.timeToFirstHumanReview, formatMs),
+    pair(t.total, formatMs),
     String(a.backToAuthor),
   ];
 }
@@ -468,7 +468,7 @@ function groupCells(a: Aggregate): string[] {
   return [
     String(a.prs.merged + a.prs.closed),
     pair(a.roundsToPass, String),
-    money(a.cost.perPr, low),
+    formatUsd(a.cost.perPr, low),
     pct(a.shares.fixed),
     pct(a.nothingToFix.share),
     num(a.missed.perPr),
@@ -482,7 +482,7 @@ function lines(start: number | undefined, end: number | undefined): string {
 
 export function renderReportMarkdown(r: LoopReport): string {
   const out: string[] = [
-    `# review-bot report: ${untrusted(`ai-review/${r.name}`)}`,
+    `# review-bot report: ${untrustedCell(`ai-review/${r.name}`)}`,
     "",
     `Data as of ${r.generatedAt}, rebuilt from the store alone${r.since === undefined ? "" : `, weeks from ${r.since}`}. ` +
       "Weeks are ISO weeks (UTC) of the PR's merge or close; open PRs are in no week. " +
@@ -492,7 +492,7 @@ export function renderReportMarkdown(r: LoopReport): string {
   ];
   if (r.repos.length === 0) out.push("No repositories in the store for this reviewer.", "");
   for (const repo of r.repos) {
-    out.push(`## ${untrusted(repo.repo)}`, "");
+    out.push(`## ${untrustedCell(repo.repo)}`, "");
     out.push(
       `Open now: ${repo.open.prs} PR(s), ${repo.open.findingsPublished} published finding(s), ${repo.open.threadsOpen} thread(s) open.` +
         (repo.undated > 0 ? ` ${repo.undated} ended PR(s) without an end time are left out.` : ""),
@@ -505,36 +505,36 @@ export function renderReportMarkdown(r: LoopReport): string {
     const all = (cells: string[]) => ["All", ...cells];
     out.push("### Weekly", "");
     out.push(
-      ...table(
+      ...markdownTable(
         ["Week", "Merged", "Closed", "Rounds to pass p50 / p90", "Cost per PR", "Cost per Important", "Findings per round", "Nothing to fix", "Missed per PR"],
         [...repo.weeks.map((w) => [w.week, ...weeklyCells(w.all)]), all(weeklyCells(repo.all))],
       ),
     );
     out.push("### Outcomes", "");
     out.push(
-      ...table(
+      ...markdownTable(
         ["Week", "Fixed", "Wrong", "Intentional", "Not worth it", "Unlabelled", "Open", "Important fixed"],
         [...repo.weeks.map((w) => [w.week, ...outcomeCells(w.all)]), all(outcomeCells(repo.all))],
       ),
     );
     out.push("### Timings of merged PRs, p50 / p90", "");
     out.push(
-      ...table(
+      ...markdownTable(
         ["Week", "First bot review", "Bot phase", "To human request", "Author turnaround", "Human review", "To first human review", "Total", "Back to author"],
         [...repo.weeks.map((w) => [w.week, ...timingCells(w.all)]), all(timingCells(repo.all))],
       ),
     );
     const groupHead = ["PRs", "Rounds to pass p50 / p90", "Cost per PR", "Fixed share", "Nothing to fix", "Missed per PR"];
     out.push("### By served models", "");
-    out.push(...table(["Week", "Models", ...groupHead], repo.weeks.flatMap((w) => w.byModel.map((g) => [w.week, untrusted(g.key), ...groupCells(g.aggregate)]))));
+    out.push(...markdownTable(["Week", "Models", ...groupHead], repo.weeks.flatMap((w) => w.byModel.map((g) => [w.week, untrustedCell(g.key), ...groupCells(g.aggregate)]))));
     out.push("### By method-skill hash", "");
-    out.push(...table(["Week", "Method", ...groupHead], repo.weeks.flatMap((w) => w.byMethod.map((g) => [w.week, untrusted(g.key), ...groupCells(g.aggregate)]))));
+    out.push(...markdownTable(["Week", "Method", ...groupHead], repo.weeks.flatMap((w) => w.byMethod.map((g) => [w.week, untrustedCell(g.key), ...groupCells(g.aggregate)]))));
     const missedWeeks = repo.weeks.filter((w) => w.missed.length > 0);
     if (missedWeeks.length > 0) {
       out.push("### Missed findings", "", "Human threads that led to a change where the bot published no finding nearby.", "");
       for (const w of missedWeeks) {
         for (const m of w.missed.slice(0, MARKDOWN_MISSED_PER_WEEK)) {
-          out.push(`- ${w.week}, PR ${m.prNumber}: ${untrusted(m.path)}, ${lines(m.startLine, m.endLine)}${m.droppedNearby ? ", the bot had dropped a finding there" : ""}`);
+          out.push(`- ${w.week}, PR ${m.prNumber}: ${untrustedCell(m.path)}, ${lines(m.startLine, m.endLine)}${m.droppedNearby ? ", the bot had dropped a finding there" : ""}`);
         }
         if (w.missed.length > MARKDOWN_MISSED_PER_WEEK) out.push(`- ${w.week}: ${w.missed.length - MARKDOWN_MISSED_PER_WEEK} more in the JSON`);
       }
