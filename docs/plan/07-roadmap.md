@@ -120,7 +120,6 @@ In order, each step one change that passes typecheck and tests:
 | 3 | Per-PR metrics record ([O-1](10-metrics.md#o-1--what-is-measured)): runs, rounds, cost, findings and outcomes, human comments, missed findings, timings | Each per-PR row of O-1 has a test on a fixture timeline. Cost from steps with incomplete usage (ACP agents that report none) is shown apart, never as 0 |
 | 4 | Loop A report: outcome shares, rounds-to-pass, weekly aggregates from the store, as Markdown and JSON ([E-3](05-evaluation.md#e-3--metrics)) | The report is rebuilt from the store alone, and its text is inert (H-51) |
 | 5 | Eval: corpus manifest in `evals/`, `review-bot eval` replay with a capturing platform, mechanical diff, offline metrics ([E-2](05-evaluation.md#e-2--corpus), [E-4](05-evaluation.md#e-4--replay-harness)) | A fixture corpus replayed with the scripted model gives E-3's four numbers; two variants give "newly hit" and "no longer hit" |
-| 6 | ACP usage post-processor: a per-agent tool, named in the ACP agent definition, that runs after an ACP step and reads the agent's own logs or files (bob first) to fill the step's tokens, cost and served model when the agent did not report them over ACP. The result says where each figure came from (ACP, post-processor, or none) and whether the cost is billed or estimated; it never replaces figures the agent reported over ACP. Only numbers and model ids enter the run record, never log text, since the artifact can be public ([A-6](02-architecture.md#a-6--run-record)) | A fixture of bob's log gives the step's usage; a missing or unreadable log leaves `usageComplete: false`; nothing from the log but the parsed numbers reaches the record. Blocked on Q-21 |
 
 Steps 1 and 2 implemented 2026-12-01 (branch `r3-measurement`); the
 harvest has not run against GitHub yet. Harvesting several repositories,
@@ -150,12 +149,8 @@ three-case fixture corpus with the scripted model only. Left for later: a
 real corpus in `evals/`, a knowledge git ref as a variant input, running
 cases in parallel, and the learn job's use of the replay (L-4 step 6).
 
-Step 6 exists because an ACP agent reports usage only if it sends it over
-ACP (`usage` on the prompt response, `usage_update` for cost). Without it
-the step's cost is 0 with `usageComplete: false`, and the job log does not
-help: the agent's stderr is kept only as a 4 KiB tail for error messages.
-The figures have to be read where the agent writes them, during or right
-after the step, on the machine that ran it.
+ACP usage was step 6 here; it moved to R-7 on 2026-12-01, since it needs
+the agent's own records (Q-21) and nothing else in R-3 depends on it.
 
 Exit: baseline numbers on the eval set; the acceptance procedure
 ([E-5](05-evaluation.md#e-5--acceptance-procedure)) is usable.
@@ -218,6 +213,22 @@ Exit: at least one class of finding moved from model to CI.
   ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected)).
 - ACP agents as a pi provider package, so they too are configured in
   `settings.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)).
+- ACP usage post-processor (moved from R-3 step 6 on 2026-12-01). An ACP
+  agent reports usage only if it sends it over ACP (`usage` on the prompt
+  response, `usage_update` for cost). Without it the step's cost is 0 with
+  `usageComplete: false`, and the job log does not help: the agent's stderr
+  is kept only as a 4 KiB tail for error messages. A per-agent tool, named
+  in the ACP agent definition, runs right after an ACP step on the machine
+  that ran it, and reads the agent's own records (bob first) to fill the
+  step's tokens, cost and model when the agent did not report them over
+  ACP. The result says where each figure came from (ACP, post-processor, or
+  none) and whether the cost is billed or estimated; it never replaces
+  figures the agent reported over ACP. Only numbers and model ids enter the
+  run record, never log text, since the artifact can be public
+  ([A-6](02-architecture.md#a-6--run-record)). Done when a fixture of bob's
+  records gives the step's usage, a missing or unreadable record leaves
+  `usageComplete: false`, and nothing but the parsed numbers reaches the
+  record. Where bob keeps them is in Q-21.
 
 ## R-8 — Review console
 
@@ -403,13 +414,19 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 
 ### Open
 
+From 2026-12-01 a choice made while implementing, where the owner might
+have chosen differently, is listed here too. Its "Leaning" starts with
+**As built:** and describes what the code does now, which stays the answer
+until the owner decides otherwise.
+
 | ID | Question | Leaning |
 |---|---|---|
 | Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
 | Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
-| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Open: the owner is finding out for bob. Decides the input of R-3 step 6 |
+| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends |
 | Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
 | Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
 | Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
+| Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? | Default until answered: recorded as an estimate in its own unit, never added to dollar totals as billed |
