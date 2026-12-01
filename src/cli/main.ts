@@ -77,8 +77,8 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
   if (command === "learn") {
-    // validate replays PRs through the pipeline: the same git guard as eval (C-3a).
-    if (rest[0] === "validate") requireExplicitBareRepository(process.env);
+    // validate replays PRs through the pipeline, checks reads trees with git: the same git guard as eval (C-3a).
+    if (rest[0] === "validate" || rest[0] === "checks") requireExplicitBareRepository(process.env);
     return withSignals((signal) => runLearnCommand(rest, io, { signal }));
   }
   if (command === "setup") return withSignals((signal, stoppedBy) => runSetupCommand(rest, io, { signal, stoppedBy }));

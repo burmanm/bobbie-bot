@@ -245,6 +245,16 @@ was cut or redacted, or that did not end `ok`, is *not replayable*
 ([Q-58](07-roadmap.md#open)). Each check candidate of the learn report
 lists the scripts whose published findings (by `scriptId`) are in it.
 
+As built (R-6 step 2, `src/core/check-fixtures.ts`, `learn checks
+--repo-dir`): a must-flag case is a counted finding's anchor at the head
+its run reviewed; its must-not-flag case is the same file at the PR's
+newest later reviewed head (the store keeps no merge commit, so a fix
+after the bot's last review has none). The trees come from a local clone
+through `git archive`, each commit extracted once and read as data. A
+check holds on a must-flag case when it reports a line in the anchor's
+range, and on a must-not-flag case when it reports no line whose text is
+one of the flagged lines ([Q-59](07-roadmap.md#open)).
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an

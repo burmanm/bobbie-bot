@@ -12,6 +12,7 @@ import { markdownTable, untrustedCell } from "./report.ts";
 import { RUN_RECORD_TOOL } from "./run-record.ts";
 import { ClassCounts, type ScriptCensus, ScriptCensus as ScriptCensusSchema, SCRIPT_CLASSES, scriptsOfCluster } from "./script-census.ts";
 import { Category } from "./schemas.ts";
+import { CheckFixture } from "./check-fixtures.ts";
 
 export const LEARN_CHECKS_SCHEMA_VERSION = 1;
 
@@ -40,6 +41,8 @@ export const CheckCandidate = Type.Object(
     /** Scripts that produced the cluster's findings. */
     scripts: Type.Array(CandidateScript),
     byClass: ClassCounts,
+    /** L-5 step 2, when a clone of the repository was given. */
+    fixtures: Type.Optional(Type.Array(CheckFixture)),
   },
   { additionalProperties: false },
 );
@@ -152,8 +155,24 @@ export function renderChecksRepoMarkdown(r: LearnChecksRepo, o: { serverUrl: str
     if (k.scripts.length === 0) out.push("No saved script produced these findings: the reviewer found them without codemode.", "");
     for (const s of k.scripts) out.push(`- ${threadLink(o.serverUrl, r.repo, s.prNumber)}, run ${untrustedCell(s.runId)}, ${untrustedCell(s.scriptId)}: ${s.class} (${untrustedCell(s.reason)})`);
     if (k.scripts.length > 0) out.push("");
+    if (k.fixtures !== undefined) out.push(...fixturesMarkdown(k.fixtures, r.repo, o.serverUrl));
     out.push(...(o.candidateDetails?.(k) ?? []));
   }
+  return out;
+}
+
+function fixturesMarkdown(fixtures: readonly CheckFixture[], repo: string, serverUrl: string): string[] {
+  const usable = fixtures.filter((f) => f.missing === undefined);
+  const out = [`Fixtures from history (L-5 step 2): ${usable.length} must-flag case(s) with a must-not-flag case of ${fixtures.length}.`, ""];
+  for (const f of fixtures) {
+    const where = `${untrustedCell(f.path)}:${f.startLine}`;
+    out.push(
+      `- ${threadLink(serverUrl, repo, f.prNumber)}: ${where} at ${untrustedCell(f.flagged.sha.slice(0, 12))}` +
+        (f.fixed === undefined ? "" : `, fixed at ${untrustedCell(f.fixed.sha.slice(0, 12))}${f.fixed.exists === false ? " (file removed)" : ""}`) +
+        (f.missing === undefined ? "" : `; ${untrustedCell(f.missing)}`),
+    );
+  }
+  out.push("");
   return out;
 }
 

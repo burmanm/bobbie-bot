@@ -687,6 +687,13 @@ scripts that produced its findings.
 node src/cli/main.ts learn checks --store ~/review-store --repo k8ssandra/cass-operator > checks.md
 ```
 
+With `--repo-dir` (a local clone that holds the reviewed heads: `git fetch
+origin 'refs/pull/*/head:refs/remotes/pr/*'`) it adds fixtures from
+history for each candidate: the flagged lines at the reviewed head (must
+flag) and the same file at the PR's next reviewed head (must not flag).
+The trees are extracted under `--work` (default a temporary directory) and
+only read.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

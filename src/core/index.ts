@@ -14,6 +14,7 @@ export * from "./learn-proposal.ts";
 export * from "./learn-validate.ts";
 export * from "./learn-pr.ts";
 export * from "./script-census.ts";
+export * from "./check-fixtures.ts";
 export * from "./learn-checks.ts";
 export * from "./eval-corpus.ts";
 export * from "./eval.ts";

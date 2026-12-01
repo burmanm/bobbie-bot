@@ -8,18 +8,28 @@
 import { parseArgs } from "node:util";
 import { BOT_VERSION, buildLearnChecks, buildLearnReport, checkServerUrl, LEARN_MIN_PRS, type LearnInputRepo, renderLearnChecksMarkdown, type ScriptCensus, scriptCensus } from "../core/index.ts";
 import { BOT_NAME_RE, DirectoryStore } from "../store/index.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { planFixtures, type RunRecord } from "../core/index.ts";
+import { GitArchiveSnapshots } from "../platform/index.ts";
+import { readFixtures, TreeCache } from "../learn/trees.ts";
 import type { Io } from "./main.ts";
 import { type LearnDeps, readRepo, REPO_RE } from "./learn.ts";
 
 export const LEARN_CHECKS_USAGE = `  review-bot learn checks --store <dir> [--repo o/r]... [--name main]
                   [--since <YYYY-MM-DD>] [--min-prs ${LEARN_MIN_PRS}] [--format md|json]
-                  [--server-url https://github.com]
+                  [--server-url https://github.com] [--repo-dir [o/r=]<clone>]... [--work <dir>]
                   Promotion to checks (L-5, R-6): the saved codemode
                   scripts of the store's runs classed as detectors,
                   one-off searches, other or not replayable (A-6), and each
                   check candidate of the learn report (fixed, mostly
                   mechanizable, 3 PRs) with the scripts that produced its
-                  findings. From the store alone; nothing is run
+                  findings. With --repo-dir (a local clone holding the
+                  reviewed heads), also fixtures from history (L-5 step 2):
+                  the flagged lines at the reviewed head (must flag) and the
+                  file at the PR's next reviewed head (must not flag); trees
+                  are extracted under --work. Nothing is run
 `;
 
 const SINCE_RE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}(\.\d+)?Z)?$/;
@@ -38,6 +48,8 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
         "min-prs": { type: "string" },
         format: { type: "string" },
         "server-url": { type: "string" },
+        "repo-dir": { type: "string", multiple: true },
+        work: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -62,6 +74,13 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
   } catch (e) {
     problems.push(`--server-url: ${(e as Error).message}`);
   }
+  const repoDirs = new Map<string, string>();
+  for (const v of a["repo-dir"] ?? []) {
+    const m = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)=(.+)$/.exec(v);
+    const repo = m?.[1] ?? (a.repo?.length === 1 ? a.repo[0]! : undefined);
+    if (repo === undefined) problems.push(`--repo-dir needs owner/name=<dir> unless exactly one --repo is given: ${JSON.stringify(v)}`);
+    else repoDirs.set(repo, resolve(m?.[2] ?? v));
+  }
   if (problems.length > 0) {
     io.stderr(`learn checks: ${problems.join("; ")}\n\n${LEARN_CHECKS_USAGE}`);
     return 2;
@@ -69,10 +88,13 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
   const store = new DirectoryStore(a.store!, name);
   const repos: LearnInputRepo[] = [];
   const censuses = new Map<string, ScriptCensus>();
+  const records = new Map<string, RunRecord[]>();
   try {
     for (const repo of a.repo !== undefined ? [...new Set(a.repo)] : await store.listRepos()) {
       repos.push(await readRepo(store, repo));
-      censuses.set(repo, scriptCensus(await store.listRunsWithScripts(repo)));
+      const runs = await store.listRunsWithScripts(repo);
+      censuses.set(repo, scriptCensus(runs));
+      records.set(repo, runs.map((r) => r.record));
     }
   } catch (e) {
     io.stderr(`learn checks: ${(e as Error).message}\n`);
@@ -80,6 +102,18 @@ export async function runLearnChecks(argv: string[], io: Io, deps: LearnDeps): P
   }
   const learn = buildLearnReport({ name, toolVersion: BOT_VERSION, minPrs, ...(a.since !== undefined ? { since: a.since } : {}), repos });
   const report = buildLearnChecks(learn, censuses);
+  // L-5 step 2: fixtures from the clone's trees.
+  const work = resolve(a.work ?? mkdtempSync(join(tmpdir(), "review-bot-checks-")));
+  for (const r of report.repos) {
+    const dir = repoDirs.get(r.repo);
+    if (dir === undefined) continue;
+    const trees = new TreeCache(new GitArchiveSnapshots(dir), join(work, ...r.repo.split("/"), "trees"));
+    const clusters = learn.repos.find((x) => x.repo === r.repo)!.clusters;
+    for (const c of r.candidates) {
+      const cluster = clusters.find((x) => x.id === c.id)!;
+      c.fixtures = await readFixtures(planFixtures(cluster.listed, records.get(r.repo) ?? []), trees);
+    }
+  }
   io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnChecksMarkdown(report, { serverUrl }));
   io.stderr(`learn checks ai-review/${name}: ${report.repos.reduce((n, r) => n + r.candidates.length, 0)} check candidate(s)\n`);
   return 0;
