@@ -274,6 +274,21 @@ store.
   `REVIEW.md` line
   ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check)).
 
+Built on R-5: the learn report already flags check candidates (a `fixed`
+cluster, mostly mechanizable, in a mostly-`fixed` group), and `learn
+propose` already opens PRs within L-8's guardrails. The steps below are
+what was missing.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Saved scripts back from the store and their census ([A-6](02-architecture.md#a-6--run-record)): each script linked to the findings it produced (`scriptId`), classed by mechanical rules as a detector, a one-off search, other, or not replayable; `review-bot learn checks` reports the counts, overall and per check candidate | Fixture scripts give the expected classes; a script whose source was cut or redacted, or that failed, is never a detector; the report is inert (H-51) |
+| 2 | Fixtures from history ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check) step 2): for each check candidate, must-flag cases (the flagged lines at the reviewed head) and must-not-flag cases (the same file at a later reviewed head of the PR, after the fix), read from a local clone | A fixture git repository gives the flagged and fixed snippets; a finding with no later head is listed as having no must-not-flag case |
+| 3 | Do the scripts hold (R-6 item 1): each detector script of a candidate replayed without a model on the trees of its must-flag and must-not-flag cases | A grep detector that reports the flagged lines and not the fixed ones holds; one that also reports the fixed version, or misses the flagged one, does not; a one-off script is not replayed |
+| 4 | The check (L-5 steps 1, 3, 4): a held grep detector becomes a check script for the repository's CI with a test that makes it fail on purpose and prints how many files it checked; run in-process on the fixtures and over the default branch; stored as a check proposal | The generated check fails on the must-flag fixture and passes on the must-not-flag one; hits on the default branch are listed as probable false positives; a pattern outside the safe subset is refused |
+| 5 | Check PRs (L-5 step 5, L-8): the check, its fixtures and test added and the cited `REVIEW.md` line deleted, in one PR from `agent/review-learn/<id>`, within the learn PR budget and its no-duplicates rule | A fake GitHub: the PR adds the files and removes the line on the branch only; a check proposal already open, merged or closed is not proposed again; the propose job's permissions are unchanged |
+
 Exit: at least one class of finding moved from model to CI.
 
 ## R-7 — Scale-out (each item eval-gated)
