@@ -428,9 +428,44 @@ In order, each step one change that passes typecheck and tests:
 | 5 | Shared lessons ([L-3](04-learning-loop.md#l-3--where-a-lesson-lands) level 5) in the learn report: the same kind of comment over the threshold in two or more repositories, with the rules repository's `org/REVIEW.md` as where it would land | A fixture store with the same cluster in two repositories lists one shared lesson naming both; one repository alone, or one under the threshold, gives none |
 | 6 | Learn PRs to the rules repository: a proposal may target `org/REVIEW.md` or `repos/<name>/REVIEW.md` there; drafting reads that file, validation replays with the edited rules as the candidate, and `learn propose` opens the PR on the rules repository under the same budget, markers and blob checks | A fake GitHub: the PR edits only the target file on an `agent/review-learn/*` branch of the rules repository; a target changed since drafting is not overwritten; a repository with no `REVIEW.md` of its own but a central one gets its proposals there |
 
+Steps 1 to 6 implemented 2026-12-02 (branch `claude/r9-rules-0fa4c5`, on
+top of R-6's branch), tested with fakes, local directories and pi's
+scripted provider only. The review reads `--rules-dir` (with `rules.json`
+or `--rules-ref`) next to the base branch's files and records the rules
+commit in `versions.rules`; `review-bot fetch-rules` and the reference
+workflow fetch the rules in the gate with a token of their own and hand
+them to the review job as the `review-bot-rules` artifact
+(`REVIEW_BOT_RULES_REPO`, `REVIEW_BOT_RULES_REF`); guards are merged and
+recorded for R-10; eval variants take `rules`; the learn report lists
+shared lessons; learn proposals can target the rules repository. The
+choices are Q-64 to Q-71, H-83 to H-85, and the "As built" notes in
+[02-architecture.md](02-architecture.md) (A-5, A-6),
+[06-ci-and-security.md](06-ci-and-security.md) (C-3, C-5) and
+[04-learning-loop.md](04-learning-loop.md) (L-3, L-4). Not built: the
+console editing rules by PR (R-8 has no console yet); acting on guards
+(R-10); central `AGENTS.md`, bot settings and per-area files (Q-64);
+drafting a shared lesson as such, and replaying more than one
+repository's PRs for an `org/REVIEW.md` edit (Q-71); enforcing that the
+rules repository's default branch takes only reviewed PRs, which is its
+branch protection (Q-69).
+
 Exit: a rule that exists only in the rules repository changes a review;
 the run record names the rules SHA; a PR to the reviewed repository cannot
 change the rules its own review used.
+
+Status 2026-12-02: the exit is met offline and not yet on GitHub. With the
+scripted model, a skip path that exists only in `org/REVIEW.md` keeps a
+file out of the review and the central files reach the reviewer in order
+(`src/pipeline/run.test.ts` "central rules"); the run record names the
+rules repository and commit; the rules are read from the rules
+repository's default branch head or a pinned commit and never from a PR,
+with a token no other container gets (`src/ci/rules.test.ts`,
+`src/ci/run-sh.test.ts`, `src/ci/workflow.test.ts`, H-83). Not exercised:
+a real rules repository, the App installed on it and a review job reading
+it on GitHub, and a model following a central rule rather than a scripted
+one. Those need real-world setup: a rules repository with branch
+protection, the App's installation and the variables in a pilot
+repository.
 
 ## R-10 — Auto-merge rules
 
