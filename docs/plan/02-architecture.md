@@ -239,6 +239,12 @@ organizations), which is what lets a lesson seen in one inform the shared
 guidelines of all (L-1 level 5). A store spanning organizations is the
 operator's own, outside the per-organization default above.
 
+As built (R-8): the review console is a read-only view of the store,
+static pages rebuilt from it alone by `review-bot console` (the Loop A
+report's JSON per repository, and per PR its runs, findings, verdicts and
+timeline); the reports repository's workflow keeps it as an artifact and
+publishes GitHub Pages only on opt-in (Q-81). It writes nothing back.
+
 If the store is unavailable, nothing on a PR is affected, and the findings
 themselves are still recoverable from GitHub comments. What would be lost is
 only the dropped findings and cost data for runs older than artifact

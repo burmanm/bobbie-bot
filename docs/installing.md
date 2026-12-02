@@ -552,6 +552,54 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### The review console (R-8)
+
+`review-bot console` builds a read-only console of the store as static
+pages: an index of organizations and repositories; per repository every
+table of the Loop A report, the auto-merge shadow table, its PRs and every
+number of the report raw ("All numbers"); per PR its timeline, numbers,
+runs with their auto-merge verdicts, findings with their outcomes and
+missed findings. Like `report`, it reads only the store: no token, no
+network, and the same store gives the same files.
+
+```bash
+node src/cli/main.ts console --store ~/review-store --out ~/review-console
+```
+
+- `--out` must be empty or absent; it gets `index.html`,
+  `repos/<owner>/<name>/index.html`, `repos/<owner>/<name>/pr-<n>.html`
+  and `console.json` (the data the pages show).
+- Open `index.html` in a browser. The pages have no script and link only
+  to each other; text from PRs, the model and replies is escaped (H-51).
+- It shows no more than the store holds, so share it only with those who
+  may read the reports repository (C-7). The reports repository's
+  workflow builds it as an artifact ([below](#the-console-workflow)).
+- Rules cannot be edited from it: change them by a PR to the rules
+  repository (R-9).
+
+### The console workflow
+
+`workflows/review-bot-console.yml` goes into the reports repository, as
+`.github/workflows/review-bot-console.yml`. After each run of the
+reports repository's harvest workflow (`review-bot-harvest`), and by
+hand, it builds the console from `review-bot/` and keeps it as the
+`review-bot-console-<name>` artifact for 14 days: download it and open
+`index.html`.
+
+- The build job has `contents: read` on the reports repository and no
+  secret; its container has no token and no network.
+- **GitHub Pages is off by default** (C-7). Set `REVIEW_BOT_CONSOLE_PAGES`
+  to publish the same pages:
+  - `public`: only while the reports repository is public; its store is
+    public already.
+  - `private`: only while it is private, and only when its Pages site is
+    private too (GitHub Enterprise Cloud's access-controlled Pages). On
+    other plans a private repository's Pages site is public: do not set
+    it there.
+  - Then enable Pages for the repository with "GitHub Actions" as the
+    source. The Pages job has only `pages: write` and `id-token: write`.
+- `REVIEW_BOT_CONSOLE=off` stops it.
+
 ### The learn report
 
 `review-bot learn report` is the learn job's deterministic part (L-4 steps

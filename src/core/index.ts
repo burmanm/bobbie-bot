@@ -37,3 +37,5 @@ export * from "./scope.ts";
 export * from "./rules.ts";
 export * from "./guards.ts";
 export * from "./automerge.ts";
+export * from "./console.ts";
+export * from "./console-html.ts";

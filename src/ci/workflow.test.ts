@@ -600,3 +600,54 @@ test("learn propose: the App token writes contents, pull requests and issues on 
   assert.equal(list("propose").replace(rulesLines, ""), list("report"));
   assert.equal(learnWf.jobs.propose!.steps.find((s) => s.id === "list")!.env?.RULES, "${{ vars.REVIEW_BOT_RULES_REPO }}");
 });
+
+// ---- the review console (R-8; A-7, C-7, H-51) -------------------------------------
+
+const consoleText = read("workflows/review-bot-console.yml");
+const consoleWf = parse(consoleText) as {
+  on: Record<string, unknown> & { workflow_run: { workflows: string[]; types: string[] } };
+  permissions: Record<string, string>;
+  jobs: Record<string, Job & { if?: string; environment?: { name: string } }>;
+};
+const PAGES_OPT_IN =
+  "(vars.REVIEW_BOT_CONSOLE_PAGES == 'public' && github.event.repository.private == false) || (vars.REVIEW_BOT_CONSOLE_PAGES == 'private' && github.event.repository.private == true)";
+
+test("console: after the harvest and by hand; the build reads only this repository, holds no secret or token, and keeps an artifact", () => {
+  assert.deepEqual(consoleWf.permissions, {});
+  assert.deepEqual(Object.keys(consoleWf.on).sort(), ["workflow_dispatch", "workflow_run"]);
+  assert.deepEqual(consoleWf.on.workflow_run, { workflows: ["review-bot-harvest"], types: ["completed"] });
+  assert.doesNotMatch(consoleText, /pull_request|secrets\.|github\.token/);
+  for (const job of Object.values(consoleWf.jobs)) for (const s of job.steps) assert.equal(s.with?.token, undefined, String(s.name));
+  assert.deepEqual(Object.keys(consoleWf.jobs), ["build", "pages"]);
+  const build = consoleWf.jobs.build!;
+  assert.deepEqual(build.permissions, { contents: "read" });
+  assert.equal(build.if, "vars.REVIEW_BOT_CONSOLE != 'off'");
+  const co = build.steps.find((s) => s.uses?.startsWith("actions/checkout@"))!;
+  assert.equal(co.with?.["persist-credentials"], false);
+  const step = build.steps.find((s) => s.with?.command === "console")!;
+  assert.match(step.uses!, ACTION);
+  assert.deepEqual(Object.keys(step.with ?? {}).sort(), ["command", "image", "name", "out-dir", "store-dir"]);
+  const artifact = build.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"))!;
+  assert.equal(artifact.if, undefined, "the artifact is always kept");
+  assert.equal(artifact.with?.path, "console-out");
+  for (const job of Object.values(consoleWf.jobs)) {
+    for (const s of job.steps) {
+      if (s.uses) assert.ok(PINNED.test(s.uses) || ACTION.test(s.uses), `not pinned by SHA: ${s.uses}`);
+      assert.equal(s.run, undefined, "no shell step");
+    }
+  }
+});
+
+test("console: GitHub Pages only on opt-in, never a private repository's unless the owner says its Pages site is private (C-7); the Pages job can only deploy", () => {
+  const norm = (s: string | undefined) => (s ?? "").replace(/\s+/g, " ").trim();
+  const upload = consoleWf.jobs.build!.steps.find((s) => s.uses?.startsWith("actions/upload-pages-artifact@"))!;
+  assert.equal(norm(upload.if), PAGES_OPT_IN);
+  const pages = consoleWf.jobs.pages!;
+  assert.equal(norm(pages.if), PAGES_OPT_IN);
+  assert.equal(pages.needs, "build");
+  assert.deepEqual(pages.permissions, { pages: "write", "id-token": "write" });
+  assert.equal(pages.environment?.name, "github-pages");
+  assert.deepEqual(pages.steps.map((s) => s.uses?.split("@")[0]), ["actions/deploy-pages"]);
+  // Unset, or anything else, publishes nothing: the condition names the two values only.
+  assert.doesNotMatch(consoleText, /REVIEW_BOT_CONSOLE_PAGES != /);
+});

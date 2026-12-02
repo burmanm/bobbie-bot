@@ -346,6 +346,22 @@ test("learn-propose (R-5): the store read-only, GH_TOKEN by name, no provider ke
   assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "nope" })).code, 2);
 });
 
+test("console (R-8): the store read-only, an empty out directory, no token, no key, no network", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "reports", "review-bot"), { recursive: true });
+  const ok = await run(s, { RB_COMMAND: "console", RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "console-out", OPENROUTER_API_KEY: "sk-or-secret" });
+  assert.equal(ok.code, 0, ok.stderr);
+  const argv = ok.calls.at(-1)!;
+  assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "reports", "review-bot")}:/store:ro`, `${join(s.dir, "console-out")}:/out`]);
+  assert.deepEqual(flagValues(argv, "--network"), ["none"]);
+  assert.ok(!flagValues(argv, "-e").some((e) => e.startsWith("GH_TOKEN") || e.startsWith("OPENROUTER")));
+  assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), ["console", "--store", "/store", "--out", "/out", "--name", "main"]);
+  writeFileSync(join(s.dir, "console-out", "old.html"), "");
+  assert.equal((await run(s, { RB_COMMAND: "console", RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "console-out" })).code, 2, "a non-empty out directory");
+  assert.equal((await run(s, { RB_COMMAND: "console", RB_STORE_DIR: "missing", RB_OUT_DIR: "x" })).code, 2);
+  assert.equal((await run(s, { RB_COMMAND: "console", RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "../x" })).code, 2);
+});
+
 test("learn-publish (R-5): the out directory read-only, the issue in repo, nothing else", async () => {
   const s = setup();
   mkdirSync(join(s.dir, "learn-out"), { recursive: true });

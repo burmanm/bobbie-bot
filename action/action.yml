@@ -4,7 +4,7 @@
 # docs/installing.md.
 #
 # gate, setup, review, complete-check, remove-label, harvest, learn,
-# learn-propose and learn-publish run in a locked-down container:
+# learn-propose, learn-publish and console run in a locked-down container:
 # the prebuilt image named by digest in action/image.lock (published by
 # .github/workflows/action-image.yml with provenance), so the jobs download
 # nothing but that image (C-4 "The action image"). Without a digest there,
@@ -14,12 +14,12 @@
 # setup installs the agent directory's packages in a job with no secret and
 # no token (F-7, C-4); it is the only container that downloads anything.
 name: review-bot
-description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label, harvest, learn, learn-propose, learn-publish)
+description: Automated pull-request review (gate, prepare, setup, review, complete-check, remove-label, harvest, learn, learn-propose, learn-publish, console)
 author: review-bot
 
 inputs:
   command:
-    description: "gate | prepare | setup | review | complete-check | remove-label | harvest | learn | learn-propose | learn-publish"
+    description: "gate | prepare | setup | review | complete-check | remove-label | harvest | learn | learn-propose | learn-publish | console"
     required: true
   token:
     description: >-
@@ -191,10 +191,10 @@ inputs:
     default: "3072"
   store-dir:
     description: >-
-      harvest, learn, learn-propose: the store, a directory in the workspace (relative
+      harvest, learn, learn-propose, console: the store, a directory in the workspace (relative
       path), for example a subdirectory of the checked-out reports
-      repository (A-7). harvest mounts it read-write, learn and
-      learn-propose read-only;
+      repository (A-7). harvest mounts it read-write, learn,
+      learn-propose and console read-only;
       nothing else of the checkout is mounted.
     default: ""
   max-open:
@@ -205,7 +205,8 @@ inputs:
       learn: where each repository's learn report, Loop A report and issue
       body are written (a relative directory in the workspace, mounted
       read-write). learn-publish: the same directory, read-only; each issue
-      is posted in `repo` (the reports repository).
+      is posted in `repo` (the reports repository). console: where the
+      console's pages are written (empty; mounted read-write, R-8).
     default: ""
   since:
     description: "harvest: harvest artifacts created from this ISO time (UTC) instead of where the last harvest stopped. learn: outcomes decided from this date or time"
