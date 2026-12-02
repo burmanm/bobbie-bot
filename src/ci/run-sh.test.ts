@@ -468,6 +468,8 @@ test("agent directory (F-7): the review unpacks the setup job's archive offline 
   assert.ok(flagValues(review, "-v").includes(`${join(s.dir, "review-bot", "agent-installed", "agent")}:/agent:ro`));
   assert.ok(!flagValues(review, "-v").some((v) => v.startsWith(join(s.dir, "review-bot", "agent", "dir"))));
   assert.deepEqual(flagValues(review, "--agent-dir"), ["/agent"]);
+  // R-10: the agent directory's path in the repository, never eligible for auto-merge.
+  assert.equal(flagValues(review, "--agent-dir-path").length, 1);
   assert.deepEqual(flagValues(review, "--max-run-timeout"), ["2220s"], "a ceiling, so lower configured values apply");
   assert.ok(!review.includes("--run-timeout"));
 

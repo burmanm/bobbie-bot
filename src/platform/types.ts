@@ -23,6 +23,8 @@ export interface PullRequestInfo {
   /** The PR description. Untrusted. */
   body: string;
   author: Author;
+  /** GitHub's `author_association` (OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR, …), when known (R-10, C-4). */
+  authorAssociation?: string;
   labels: string[];
   draft: boolean;
   baseSha: string;

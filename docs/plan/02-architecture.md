@@ -161,6 +161,10 @@ review process's shared report envelope (`tool`, `toolVersion`, `repo`,
   `models.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)).
 - Inputs: file list with exclusions and reasons; which knowledge files were
   loaded.
+- The auto-merge eligibility verdict for the head, when any auto-merge rule
+  was read ([R-10](07-roadmap.md#r-10--auto-merge-rules)): eligible or not,
+  the rule, every rule's failed conditions, the blockers, the guards
+  checked and matched. The rules commit is in the versions.
 - Findings, questions and needs-human notes: **all** of them, with final
   `status` and `statusReason`.
 - Per-step usage: tokens in/out/cached, cost, wall time, outcome

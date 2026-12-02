@@ -548,6 +548,16 @@ guard; the review's result and CI, Q-73) and each rule's conditions
 contributors, Q-74). It names the rule that would merge, every rule's
 failed conditions, the guards checked and matched, and unreadable files.
 
+As built (step 2): the review loads the rules and guards of every level
+from the base branch and the rules repository before any skip, and when
+it completes the check it computes the verdict for that head and stores
+it in the run record as `run.autoMerge` (Q-76). Nothing is published: the
+check, the review and the comments are as without rules. The review is
+told the agent directory's path in the repository (`--agent-dir-path`,
+passed by the action) and reads extra never-eligible globs from
+`reviewBot.autoMerge.neverEligible` in `settings.json`; GitHub's
+`author_association` decides who is an outside contributor (Q-74).
+
 Exit: one rule acts on the pilot after a shadow period in which no PR it
 would have merged was later changed at a person's request or reverted.
 
@@ -662,3 +672,4 @@ until the owner decides otherwise.
 | Q-73 | Which review results stop every rule (R-10 "conditions on the review result")? | **As built:** the check not completed `success` (skipped, partial or failed), any Important finding published this round (inline or, with `unverified: summary`, in the summary), any `Needs human:` note, any open thread (the bot's earlier findings not verified fixed this round, and people's review threads not marked resolved), and required CI not `passed` as the gate saw it. So a repository without a CI wait (`ci.require` off, `not-required`) has no eligible PR, nor does a local run. A `deps`-labelled PR the bot skips as dependency-only is never eligible either: a dependency-bump rule needs the deps-only skip off |
 | Q-74 | Who is an outside contributor for R-10 (C-4)? | **As built:** an author whose GitHub `author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR`, or whose association is not known. `MEMBER` counts as inside although an organization member may lack write access to the repository; the gate's permission check is not passed to the review. Bots such as Dependabot are usually outside, so a rule for them sets `outsideContributors: true` and names them in `authors` |
 | Q-75 | Which files make a PR never eligible (R-10)? | **As built:** `.github/**` (workflows, actions, `CODEOWNERS` there), `.review/**` (bot settings, guards, rules, vendored guidelines), `.pi/**`, any `REVIEW.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CODEOWNERS`, the agent directory's path when the review is told it, the operator's extra globs, and on the rules repository `org/` and `repos/`. Matched against new and old names |
+| Q-76 | When is a verdict recorded (R-10 step 2 "on every run")? | **As built:** on every run of the review job, skips and failures included, when at least one `automerge.yaml` was read (a repository with no rules gets no verdict field). It is computed when the check is completed, so it sees the final conclusion, the findings as published and the rechecks. The gate's own records (not authorized, CI failed, superseded) have no verdict: the gate loads no rules, and those PRs are not eligible anyway |

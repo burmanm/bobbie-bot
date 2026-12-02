@@ -207,6 +207,7 @@ export class FakeGitHub {
       user: HUMAN,
       labels: [{ name: "enhancement" }],
       draft: false,
+      author_association: "MEMBER",
       html_url: `https://github.test/${this.repo}/pull/${this.number}`,
       base: { sha: this.baseSha, ref: "main" },
       head: { sha: this.headSha, ref: "topic" },

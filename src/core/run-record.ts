@@ -7,6 +7,7 @@
  * The record holds no file contents (repo + SHAs are enough to re-fetch).
  */
 import { Type, type Static } from "typebox";
+import { AutoMergeVerdict } from "./automerge.ts";
 import { AskQuestionParams, Finding, NoteNeedsHumanParams } from "./schemas.ts";
 
 export const RUN_RECORD_TOOL = "review-bot";
@@ -176,6 +177,8 @@ export const RunInfo = Type.Object({
     /** The whole-run deadline stopped the run (S-4 Limits). */
     deadlineReached: Type.Optional(Type.Boolean()),
   }),
+  /** R-10: the auto-merge eligibility verdict for this head, when any rule file was read. Shadow: published nowhere (step 2). */
+  autoMerge: Type.Optional(AutoMergeVerdict),
 });
 export type RunInfo = Static<typeof RunInfo>;
 

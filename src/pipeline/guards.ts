@@ -6,10 +6,10 @@
  * acts on them until R-10.
  */
 import { parse as parseYaml } from "yaml";
-import { type GuardInput, type GuardLevel, type GuardSet, mergeGuards } from "../core/index.ts";
+import { type GuardInput, type GuardLevel, type GuardSet, mergeAutoMergeRules, mergeGuards, type RuleSet } from "../core/index.ts";
 import type { Knowledge, KnowledgeFile } from "./knowledge.ts";
 
-function input(f: KnowledgeFile, level: GuardLevel): GuardInput {
+function input(f: KnowledgeFile, level: GuardLevel): GuardInput & { level: GuardLevel } {
   try {
     // A YAML alias bomb is not expanded: the files are small and the schema is flat.
     return { level, source: f.path, value: parseYaml(f.text, { maxAliasCount: 0 }) as unknown };
@@ -23,4 +23,17 @@ export function loadGuards(k: Knowledge): GuardSet {
   for (const f of k.rules?.guards ?? []) inputs.push(input(f, f.level === "org" ? "org" : "repo"));
   if (k.guards !== undefined) inputs.push(input(k.guards, "repository"));
   return mergeGuards(inputs);
+}
+
+/** Auto-merge rules for one run (R-10): every level's `automerge.yaml`, parsed here, merged by core/automerge.ts. */
+export function loadAutoMergeRules(k: Knowledge): RuleSet {
+  const inputs = [];
+  for (const f of k.rules?.automerge ?? []) inputs.push(input(f, f.level === "org" ? "org" : "repo"));
+  if (k.automerge !== undefined) inputs.push(input(k.automerge, "repository"));
+  return mergeAutoMergeRules(inputs);
+}
+
+/** Whether any auto-merge rule file was read: then every run records a verdict (R-10 step 2). */
+export function hasAutoMergeRules(k: Knowledge): boolean {
+  return k.automerge !== undefined || (k.rules?.automerge.length ?? 0) > 0;
 }

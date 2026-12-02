@@ -945,6 +945,47 @@ the repository and commit in the run record (`versions.rules`). Locally:
 `--rules-dir` and `--rules-ref`
 ([running-dry-run.md](running-dry-run.md#central-rules)).
 
+## Auto-merge rules (shadow)
+
+R-10: a rule names a class of PR that could be merged without a person
+when the review allows it. The bot never approves or merges; it computes
+an *eligibility verdict* for each head and records it in the run record
+(`run.autoMerge`). Every rule starts in shadow: the verdict is recorded
+and nothing on the PR changes, so the harvest can show what the rule
+would have merged and what happened to those PRs.
+
+Rules live in `.review/automerge.yaml` on the base branch, or in the
+[rules repository](#central-rules) (`org/automerge.yaml`,
+`repos/<name>/automerge.yaml`); every level's rules apply:
+
+```yaml
+rules:
+  - id: docs
+    paths: ["docs/**", "*.md"]   # every changed file must match
+    maxFiles: 10
+    maxChangedLines: 200
+  - id: dependabot-go
+    dependencyBump: true         # only dependency files change
+    authors: ["dependabot[bot]"]
+    outsideContributors: true
+```
+
+- A rule needs `paths` or `dependencyBump`. Optional: `maxFiles`,
+  `maxChangedLines`, `authors`, `labels` (all required),
+  `outsideContributors`, `mode` (`shadow`, the default, or `act`).
+- Whatever the rules say, a PR is not eligible when: it changes
+  `.github/`, `.review/`, `.pi/`, any `REVIEW.md`, `AGENTS.md`,
+  `CLAUDE.md` or `CODEOWNERS`, or the agent directory; a
+  [guard](#central-rules) at any level matches; the check did not complete
+  as `success`; an Important finding or a `Needs human:` note was
+  published; a thread is still open; or the gate did not see required CI
+  pass (so it needs [waiting for CI](#waiting-for-ci)).
+- More never-eligible paths: `reviewBot.autoMerge.neverEligible` in
+  `settings.json`, a list of globs.
+- Outside contributors (GitHub's `author_association` other than owner,
+  member or collaborator) are eligible only under a rule with
+  `outsideContributors: true`.
+
 ## Knowledge from another repository (prototype)
 
 While a repository has no `REVIEW.md` of its own, the gate can fetch its
