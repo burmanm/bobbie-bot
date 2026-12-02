@@ -30,6 +30,7 @@ import {
   RUN_RECORD_TOOL,
   runCheck,
   type ScriptHold,
+  unwritablePath,
 } from "../core/index.ts";
 import { readInside } from "../pipeline/knowledge.ts";
 import type { TreeCache } from "./trees.ts";
@@ -52,7 +53,7 @@ export function scopedFiles(root: string, spec: CheckSpec): Map<string, string> 
     }
     for (const n of names) {
       const path = rel === "" ? n : `${rel}/${n}`;
-      if (path === ".git" || path === ".review") continue;
+      if (n === ".git" || path === ".review") continue;
       const st = lstatSync(join(root, path));
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) walk(path);
@@ -117,6 +118,11 @@ export async function buildCheck(o: BuildCheckOptions): Promise<CheckProposal> {
   // Fixtures (L-5 step 2) as files, and the check run on them (step 3).
   const mustFlag = new Map<string, string>();
   const mustNotFlag = new Map<string, string>();
+  const dir = `${CHECKS_DIR}/${id}`;
+  for (const f of o.fixtures.filter((x) => (x.flagged.lines ?? []).length > 0)) {
+    const why = unwritablePath(`${dir}/must-flag/${f.path}`);
+    if (why !== undefined) return refuse(`the fixture path ${JSON.stringify(f.path)} cannot be written by a learn PR: ${why}`);
+  }
   for (const f of o.fixtures.filter((x) => (x.flagged.lines ?? []).length > 0)) {
     const flagged = await o.trees.file(f.flagged.sha, f.path);
     if (flagged !== undefined && Buffer.byteLength(flagged) <= MAX_FIXTURE_BYTES && inScope(spec, f.path) && !mustFlag.has(f.path)) {
@@ -158,7 +164,6 @@ export async function buildCheck(o: BuildCheckOptions): Promise<CheckProposal> {
     }
   }
 
-  const dir = `${CHECKS_DIR}/${id}`;
   const about = `${c.category} findings in ${c.pattern}${c.rule === undefined ? "" : ` (${c.rule})`}`;
   p.files = [
     { path: `${dir}/check.sh`, text: checkScript(id, spec, about) },

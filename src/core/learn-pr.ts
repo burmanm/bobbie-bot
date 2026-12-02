@@ -26,6 +26,18 @@ export function proposalMarker(id: string, name: string): string {
   return `<!-- review-bot:learn-proposal id=${id} name=${name} -->`;
 }
 
+/**
+ * Why a learn PR may not write a repository-relative path, or undefined when
+ * it may: each segment of `A-Za-z0-9._-` only, no `.` or `..`, nothing under
+ * `.github/` (no workflow edits, Q-63).
+ */
+export function unwritablePath(path: string): string | undefined {
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path)) return "only letters, digits, . _ - and / are written";
+  if (path.split("/").some((x) => x === "." || x === "..")) return "no . or .. segments";
+  if (path === ".github" || path.startsWith(".github/")) return "nothing under .github/";
+  return undefined;
+}
+
 /** The branch a proposal is pushed to (L-8 "least privilege": `agent/*` only). */
 export function proposalBranch(id: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid proposal id: ${JSON.stringify(id)}`);

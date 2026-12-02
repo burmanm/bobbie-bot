@@ -170,7 +170,7 @@ test("report --from-github --out: REVIEW.md and learn PRs read-only, one directo
   });
 });
 
-test("report --from-github: a repository that cannot be read is reported and the others are written (exit 1)", async () => {
+test("report --from-github: a repository that cannot be read is reported, not written, and the others are written (exit 1)", async () => {
   const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
   await withLearnStore(async (root) => {
     const gh = new FakeLearnGitHub();
@@ -179,7 +179,12 @@ test("report --from-github: a repository that cannot be read is reported and the
     const out = join(root, "out");
     assert.equal(await runLearnCommand(["report", "--store", root, "--from-github", "--out", out], c.io, { env: { GH_TOKEN: "ghs_x", GITHUB_API_URL: "https://api.github.test" }, fetch: gh.fetch }), 1);
     assert.match(c.err.join(""), /learn other\/s: failed/);
-    assert.deepEqual((JSON.parse(c.out.join("")) as { failed: string[] }).failed, ["other/s"]);
+    const result = JSON.parse(c.out.join("")) as { failed: string[]; written: Array<{ repo: string }> };
+    assert.deepEqual(result.failed, ["other/s"]);
+    // The unread repository is not written, so publish cannot replace its last complete issue.
+    assert.deepEqual(result.written.map((w) => w.repo), ["o/r"]);
+    const { existsSync } = await import("node:fs");
+    assert.equal(existsSync(join(out, "other", "s")), false);
     const none = io();
     assert.equal(await runLearnCommand(["report", "--store", root, "--from-github"], none.io, { env: {} }), 2);
   });

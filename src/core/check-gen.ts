@@ -9,15 +9,17 @@
  * JavaScript RegExp agree is accepted, so the check means what the detector
  * meant and the in-process evaluation here matches the script: literal
  * characters, `.`, `[...]` without backslashes or POSIX classes, `^ $ * + ?
- * | ( ) { }`, and a backslash only before one of `. [ ] ( ) { } * + ? | ^ $ /
- * \`. No single quote, which delimits it in the script, and no control
+ * | ( ) { }` with no quantifier right after another (`+?` is lazy in ripgrep
+ * and JavaScript but `(X+)?` in grep -E), and a backslash only before one of
+ * `. [ ] ( ) { } * + ? | ^ $ / \`. No single quote, which delimits it in the script, and no control
  * character. Anything else is refused, never rewritten.
  *
  * Layout in the repository, under `.review/checks/<id>/` (a dot directory,
  * which Go and most linters skip, so the fixtures are not built):
  * `check.sh <root>` exits 1 on a hit; `test.sh` runs it on `must-flag/`
  * (must exit 1) and `must-not-flag/` (must exit 0). The check never scans
- * `.review/`, so its own fixtures do not trip it.
+ * `.review/`, so its own fixtures do not trip it, nor any `.git`
+ * directory; a binary file is counted but never a hit (`grep -I`).
  */
 import type { GrepSpec } from "./script-census.ts";
 
@@ -40,6 +42,9 @@ const PLAIN = /^[A-Za-z0-9 _.,:;=!<>(){}[\]^$*+?|/"&%#@~`-]$/;
 export function unsafePattern(p: string): string | undefined {
   if (p.length === 0 || p.length > 200) return "the pattern must have 1 to 200 characters";
   let inBracket = false;
+  // The last token was a quantifier (`*`, `+`, `?`, `{n,m}`). Another right after it is lazy in
+  // ripgrep and JavaScript (`+?`) or an error there, but `(X+)?` in grep -E: refused.
+  let afterQuantifier = false;
   for (let i = 0; i < p.length; i++) {
     const c = p[i]!;
     if (c === "\\") {
@@ -47,9 +52,20 @@ export function unsafePattern(p: string): string | undefined {
       const n = p[i + 1];
       if (n === undefined || !ESCAPABLE.has(n)) return `\\${n ?? ""} is not in the safe subset (only escaped punctuation)`;
       i++;
+      afterQuantifier = false;
       continue;
     }
     if (!PLAIN.test(c)) return `${JSON.stringify(c)} is not in the safe subset`;
+    if (!inBracket) {
+      const interval = c === "{" ? /^\{\d+(,\d*)?\}/.exec(p.slice(i)) : null;
+      if (c === "*" || c === "+" || c === "?" || interval !== null) {
+        if (afterQuantifier) return "a quantifier after a quantifier (lazy in ripgrep and JavaScript, not in grep -E)";
+        afterQuantifier = true;
+        if (interval !== null) i += interval[0].length - 1;
+        continue;
+      }
+      afterQuantifier = false;
+    }
     if (inBracket && c === "[" && p[i + 1] === ":") return "POSIX classes [:...:] are not in the safe subset";
     if (c === "[" && !inBracket && (p[i + 1] === "]" || p.slice(i + 1, i + 3) === "^]")) return "a ] first in [...] means different things to grep -E and to JavaScript";
     if (c === "[" && !inBracket) inBracket = true;
@@ -91,6 +107,8 @@ function nameRegExp(glob: string): RegExp {
 /** Whether a repository-relative path is one the check scans. */
 export function inScope(spec: CheckSpec, path: string): boolean {
   if (path === ".review" || path.startsWith(".review/")) return false;
+  // Git's own files, at any depth (a submodule, a vendored checkout), as `find -name .git -prune`.
+  if (path.split("/").includes(".git")) return false;
   if (spec.dir !== "." && !path.startsWith(`${spec.dir}/`)) return false;
   return spec.name === undefined || nameRegExp(spec.name).test(path.split("/").at(-1)!);
 }
@@ -107,6 +125,8 @@ export function runCheck(spec: CheckSpec, files: ReadonlyMap<string, string>): C
   for (const [path, text] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!inScope(spec, path)) continue;
     run.checked++;
+    // A binary file is looked at but never a hit, as `grep -I`.
+    if (text.includes("\u0000")) continue;
     text.split("\n").forEach((line, i) => {
       if (re.test(line.replace(/\r$/, ""))) run.hits.push({ path, line: i + 1, text: line });
     });
@@ -120,7 +140,7 @@ const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export function checkScript(id: string, spec: CheckSpec, about: string): string {
   if (!/^[0-9a-f]{12}$/.test(id)) throw new Error(`invalid check id: ${JSON.stringify(id)}`);
   if (unsafePattern(spec.pattern) !== undefined) throw new Error("unsafe pattern");
-  const find = `find ${sq(spec.dir)} -path ./.review -prune -o -type f${spec.name === undefined ? "" : ` -name ${sq(spec.name)}`} -print`;
+  const find = `find ${sq(spec.dir)} \\( -path ./.review -o -name .git \\) -prune -o -type f${spec.name === undefined ? "" : ` -name ${sq(spec.name)}`} -print`;
   return [
     "#!/bin/sh",
     `# review-bot check ${id}: ${about.replace(/[\r\n]+/g, " ")}`,
@@ -131,7 +151,7 @@ export function checkScript(id: string, spec: CheckSpec, about: string): string 
     `pattern=${sq(spec.pattern)}`,
     `files=$(${find} 2>/dev/null || true)`,
     'checked=$(printf "%s" "$files" | grep -c . || true)',
-    `hits=$(printf "%s\\n" "$files" | while IFS= read -r f; do [ -n "$f" ] && grep -nHE${spec.ignoreCase ? "i" : ""} -- "$pattern" "$f" || true; done)`,
+    `hits=$(printf "%s\\n" "$files" | while IFS= read -r f; do [ -n "$f" ] && grep -nHIE${spec.ignoreCase ? "i" : ""} -- "$pattern" "$f" || true; done)`,
     'if [ -n "$hits" ]; then',
     '  printf "%s\\n" "$hits"',
     `  echo "review-bot check ${id}: found (checked $checked file(s))" >&2`,

@@ -287,7 +287,8 @@ makes one search. The mechanism is the cheapest one the bot can build
 without a model: a POSIX shell script (`find` and `grep -E`) under
 `.review/checks/<id>/`, with `must-flag/` and `must-not-flag/` fixtures and
 a `test.sh` that makes it fail on purpose; the script prints how many
-files it checked and never scans `.review/`. Only a pattern in the subset
+files it checked and never scans `.review/` or a `.git` directory
+(binary files are counted, never a hit). Only a pattern in the subset
 where ripgrep, `grep -E` and JavaScript agree is accepted
 ([Q-61](07-roadmap.md#open)). The check is run in-process on the fixtures
 (a flagged file it misses refuses the proposal; a fixed file it still

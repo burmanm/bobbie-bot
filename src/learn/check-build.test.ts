@@ -15,6 +15,7 @@ import { requireExplicitBareRepository } from "../core/git-env.ts";
 import { DirectoryStore } from "../store/index.ts";
 import { runLearnCommand } from "../cli/learn.ts";
 import { fillCheckStore, makeCheckRepo, REVIEW_MD } from "./checks-testing.ts";
+import { scopedFiles } from "./check-build.ts";
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), "learn-check-")));
 const saved = { ...process.env };
@@ -27,7 +28,7 @@ after(() => {
 let n = 0;
 
 test("the safe pattern subset: what grep -E, ripgrep and JavaScript read alike", () => {
-  for (const ok of ["\\.items\\[[a-z]+\\] =", "^func [A-Z]", "(foo|bar)baz?", "a{2,3}", "x\\$y", "panic\\(\"", "`raw`"]) assert.equal(unsafePattern(ok), undefined, ok);
+  for (const ok of ["\\.items\\[[a-z]+\\] =", "^func [A-Z]", "(foo|bar)baz?", "a{2,3}", "x\\$y", "panic\\(\"", "`raw`", "a\\+?", "[+?]+", "x+ ?y", "(a?)?"]) assert.equal(unsafePattern(ok), undefined, ok);
   for (const [bad, why] of [
     ["\\d+", /only escaped punctuation/],
     ["[\\[]", /inside \[\.\.\.\]/],
@@ -38,6 +39,12 @@ test("the safe pattern subset: what grep -E, ripgrep and JavaScript read alike",
     ["(a", /not a valid pattern/],
     ["[a-z", /unclosed/],
     ["", /1 to 200/],
+    // Lazy in ripgrep and JavaScript, (X+)? in grep -E: a?? matches every line there.
+    ["a+?b", /quantifier after a quantifier/],
+    ["a*?", /quantifier after a quantifier/],
+    ["a??", /quantifier after a quantifier/],
+    ["a{2,3}?", /quantifier after a quantifier/],
+    ["(ab)+?", /quantifier after a quantifier/],
   ] as const) {
     assert.match(unsafePattern(bad)!, why, bad);
   }
@@ -77,9 +84,33 @@ test("in-process and in sh: the same hits, the same file count; .review/ never s
   assert.throws(() => checkScript("0123456789ab", { ...spec, pattern: "a'; touch /tmp/x; '" }, "x"), /unsafe/);
 });
 
-async function build(o: { source?: string } = {}) {
+test("a whole-tree check skips .git (and any nested .git) and binary files, in sh as in-process", () => {
+  const spec: CheckSpec = { pattern: "items\\[", dir: ".", ignoreCase: false };
+  const root = join(work, `git${n++}`);
+  const files: Record<string, string> = {
+    "a.go": "s.items[k] = v\n",
+    ".git/objects/pack/x.txt": "items[\n",
+    ".git/HEAD": "items[ in a ref\n",
+    "vendor/mod/.git/config": "items[\n",
+    "bin.dat": "items[\u0000binary\n",
+  };
+  for (const [p, t] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, p)), { recursive: true });
+    writeFileSync(join(root, p), t);
+  }
+  const inProcess = runCheck(spec, scopedFiles(root, spec));
+  assert.deepEqual(inProcess, { checked: 2, hits: [{ path: "a.go", line: 1, text: "s.items[k] = v" }] }, "a.go and bin.dat are looked at");
+  const script = join(work, `check-git-${n}.sh`);
+  writeFileSync(script, checkScript("0123456789ab", spec, "test"));
+  const r = spawnSync("sh", [script, root], { encoding: "utf8" });
+  assert.equal(r.status, 1, r.stderr);
+  assert.deepEqual(r.stdout.trim().split("\n").map((l) => l.replace(/^\.\//, "")), ["a.go:1:s.items[k] = v"]);
+  assert.match(r.stderr, /checked 2 file\(s\)/);
+});
+
+async function build(o: { source?: string; dirOf?: (pkg: string) => string } = {}) {
   const dir = join(work, `t${n++}`);
-  const repo = makeCheckRepo(dir);
+  const repo = makeCheckRepo(dir, o.dirOf === undefined ? {} : { dirOf: o.dirOf });
   const store = new DirectoryStore(join(dir, "store"), "main");
   await fillCheckStore(store, repo, o.source === undefined ? {} : { source: o.source });
   const out: string[] = [];
@@ -151,4 +182,13 @@ test("refused: a detector with a pattern outside the safe subset; nothing is bui
   const misses = await build({ source: `return await tools.grep({ pattern: "nothing like this", path: "pkg" });` });
   assert.deepEqual(misses.checks, []);
   assert.deepEqual(misses.report.repos[0]!.candidates[0]!.checks, []);
+});
+
+test("refused: a fixture whose path a learn PR could not write, with the reason", async () => {
+  // (A path with a space never gets here: pi's grep hit on it is not read as one, so the detector does not hold.)
+  const bracketed = await build({ dirOf: (pkg) => (pkg === "b" ? "[id]" : pkg) });
+  assert.equal(bracketed.report.repos[0]!.candidates[0]!.holds![0]!.holds, true, bracketed.report.repos[0]!.candidates[0]!.holds![0]!.reason);
+  assert.equal(bracketed.checks[0]!.status, "refused");
+  assert.match(bracketed.checks[0]!.detail!, /fixture path "pkg\/\[id\]\/b\.go" cannot be written by a learn PR: only letters/);
+  assert.deepEqual(bracketed.checks[0]!.files, []);
 });

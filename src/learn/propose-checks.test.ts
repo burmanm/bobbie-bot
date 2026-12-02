@@ -77,8 +77,15 @@ test("a check whose files are already on the default branch is skipped; a learn 
     assert.deepEqual(r.opened, []);
     assert.match(r.skipped[0]!.reason, /already on the default branch/);
     const base = { branch: "main", commit: s.gh.repos.get("o/r")!.branches.get("main")! };
-    for (const path of [".github/workflows/x.yml", "../x", "a/./b"]) {
-      await assert.rejects(openLearnPr(s.client, "o/r", { branch: "agent/review-learn/cccccccccccc", base, files: [{ path, text: "x" }], commitMessage: "m", title: "t", body: "b" }), /does not write/);
+    for (const path of [".github/workflows/x.yml", "../x", "a/./b", "pkg/my dir/x.go", "app/[id]/page.ts"]) {
+      const writes = s.gh.writes().length;
+      // A good file first: nothing may be written before every path is checked.
+      await assert.rejects(
+        openLearnPr(s.client, "o/r", { branch: "agent/review-learn/cccccccccccc", base, files: [{ path: "ok.txt", text: "x" }, { path, text: "x" }], commitMessage: "m", title: "t", body: "b" }),
+        /does not write/,
+      );
+      assert.equal(s.gh.writes().length, writes, `${path}: a branch or commit was made`);
+      assert.equal(s.gh.repos.get("o/r")!.branches.has("agent/review-learn/cccccccccccc"), false, path);
     }
   } finally {
     await s.cleanup();
