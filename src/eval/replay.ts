@@ -253,6 +253,7 @@ export async function replayCorpus(o: ReplayOptions): Promise<ReplayResult> {
                 : { agent: { dir: agentDir, settings: p.settings, models: () => createModelRuntime({ ...extraProviders, agentDir }) } }),
               ...(o.name === undefined ? {} : { name: o.name }),
               ...(knowledge === undefined ? {} : { knowledgeOverride: knowledge }),
+              ...(v.rules === undefined ? {} : { rules: v.rules }),
               ...(v.methodDir === undefined ? {} : { methodDir: v.methodDir }),
               ...(o.modcache === undefined ? {} : { modcache: resolve(o.modcache) }),
               runsDir,

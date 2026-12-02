@@ -55,7 +55,7 @@ Secrets (repository or organization):
 | Secret | Required | Used by |
 |---|---|---|
 | `OPENROUTER_API_KEY` | yes | the review step only |
-| `REVIEW_BOT_APP_PRIVATE_KEY` | with the GitHub App identity | gate, remove-label, review (to mint a short-lived installation token) |
+| `REVIEW_BOT_APP_PRIVATE_KEY` | with the GitHub App identity | gate, remove-label, review (to mint a short-lived installation token); the gate also mints one for a private [rules repository](#central-rules) |
 
 Variables (repository or organization; all optional except the models). An
 unset variable leaves the agent directory's `settings.json` in effect (F-7):
@@ -87,6 +87,8 @@ unset variable leaves the agent directory's `settings.json` in effect (F-7):
 | `REVIEW_BOT_IMAGE` | the digest in `action/image.lock` | The action image ([below](#the-action-image)): `build`, or `<registry>/<name>@sha256:<digest>` |
 | `REVIEW_BOT_NO_HISTORY` | — | `true`: no history or issue tools ([private repositories](#private-repositories)) |
 | `REVIEW_BOT_HISTORY_READ` | — | `true`: the App token of the review job also requests `contents: read` and `issues: read` ([private repositories](#private-repositories)) |
+| `REVIEW_BOT_RULES_REPO` | — | The organization's [rules repository](#central-rules), a repository name in this repository's owner. Read at its default branch's head |
+| `REVIEW_BOT_RULES_REF` | — | Read the rules repository at this commit (40-hex SHA) instead |
 
 Per-step limits, roles, tools and skip rules are set in the agent
 directory's `settings.json` under `reviewBot`; the base branch's
@@ -573,6 +575,12 @@ node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --fo
   reviews with the lines they applied. Owners decide what to prune.
 - Suggested actions are only suggestions: the report proposes nothing by
   itself. Reply reasons and paths are shown as inert code (H-51).
+- **Shared lessons** (L-3 level 5): the same kind of comment (outcome,
+  category, place; the cited rule is not compared) at the threshold in two
+  or more repositories, or missed issues at the same place, are listed
+  once, with each repository's cluster. `--rules-repo owner/name` names the
+  organization's [rules repository](#central-rules) as where they land
+  (`org/REVIEW.md`); the learn workflow passes `REVIEW_BOT_RULES_REPO`.
 
 ### The learn workflow (R-5)
 
@@ -618,6 +626,13 @@ be limited to `agent/*` branches; protect the default branch with a
 ruleset if the App must never write it (Q-57). The App opens the PR, so the
 repository's CI runs on it (C-5).
 
+A proposal whose target is the [rules repository](#central-rules)
+(`org/REVIEW.md`, or a repository's `repos/<name>/REVIEW.md`) becomes a PR
+there. With `REVIEW_BOT_RULES_REPO` set, the `propose` job's App token also
+covers the rules repository (install the App there with the same write
+permissions), and `learn propose --rules-repo` opens PRs there only for
+that repository; the budget there is counted separately.
+
 Run the same report on a workstation with a user's token (it only reads):
 
 ```bash
@@ -647,6 +662,13 @@ node src/cli/main.ts learn draft --store ~/review-store --repo k8ssandra/cass-op
   but `submit_proposal`. Reply text is untrusted data to it.
 - A drafted proposal is only a file. Validation by replay and a PR are the
   next steps; the model never decides what is merged (Q-7).
+- Central rules (R-9): `--rules-repo owner/name --target org|repo` drafts
+  an edit of the rules repository's `org/REVIEW.md` or
+  `repos/<name>/REVIEW.md` instead (`--review-md` is then a copy of that
+  file). With `--from-github --rules-repo` alone, a repository that has no
+  `REVIEW.md` of its own is drafted against its central file. A lesson for
+  `org/REVIEW.md` applies to every repository: draft it from one of the
+  repositories the learn report's shared lessons name.
 
 ### Validating a proposal by replay
 
@@ -673,6 +695,11 @@ node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass
   file so the learn workflow can open its PR.
 - It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
   from tokens that can write.
+- A proposal for the rules repository takes `--rules-dir`, a checkout of
+  the rules repository at the commit drafted against, and `--rules-ref
+  owner/name@<sha>`, instead of `--knowledge-dir`. Both sides read those
+  rules; `candidate` has the edited target file. The replayed PRs keep
+  their base trees' own knowledge.
 
 ### Promotion to checks (R-6)
 
@@ -730,7 +757,7 @@ checks out the PR, and nothing from the PR is executed anywhere.
 
 | Job | Secrets | Token permissions | Can | Cannot |
 |---|---|---|---|---|
-| `gate` | none with `GITHUB_TOKEN`; the App private key with the App identity | contents: read, pull-requests: read, checks: write, statuses: read, actions: read | Read PR metadata, collaborators' permission levels, label events, `.review/review-bot.yaml` at the base SHA, and the CI results of the head commit; create a *skipped* or *queued* check, and complete a queued one | Read any PR file content other than through the API metadata above; post comments; change labels; run anything from the PR |
+| `gate` | none with `GITHUB_TOKEN`; the App private key with the App identity | contents: read, pull-requests: read, checks: write, statuses: read, actions: read; with a private rules repository a second App token, contents: read on that repository alone, used only by the container that fetches the rules | Read PR metadata, collaborators' permission levels, label events, `.review/review-bot.yaml` at the base SHA, and the CI results of the head commit; create a *skipped* or *queued* check, and complete a queued one; read the rules repository's default branch | Read any PR file content other than through the API metadata above; post comments; change labels; run anything from the PR; write the rules repository |
 | `remove-label` | as `gate` | pull-requests: write | Remove the authorization label | Anything else; it runs nothing from the PR |
 | `prepare` | **none**, ever (always `GITHUB_TOKEN`) | contents: read | Download the base and head trees as tarballs; run `go mod download` on a copy of the head's `go.mod` | Write to the PR, the repository, the Actions cache or any secret; build, test or `go generate` |
 | `setup` | **none**, and no token | none | Download the packages the agent directory lists (registries, git hosts) with lifecycle scripts off; upload the result | Read the PR or anything from it; post anything; run install scripts |
@@ -871,6 +898,50 @@ in the action too:
 - **Set the models to `acp/<name>`** in the `models` input.
 - **Leave the spend cap aside.** An agent that reports no cost is not
   counted, so use the review step's time limit instead.
+
+## Central rules
+
+Rules kept outside the reviewed repository (R-9): one rules repository per
+organization, changed only through merged pull requests, holding
+
+```text
+org/REVIEW.md                 every repository of the organization
+org/<name>-guidelines.md
+org/guards.yaml               guards for auto-merge rules (R-10)
+repos/<name>/REVIEW.md        one repository, <name> without the owner
+repos/<name>/<name>-guidelines.md
+repos/<name>/guards.yaml
+```
+
+Nothing else is read. The reviewer gets the organization's files first,
+then the repository's central ones, then the repository's own `REVIEW.md`,
+which wins on conflict. Every level's skip paths apply and the strictest
+nit cap holds. A central `repos/<name>/REVIEW.md` onboards a repository
+that has no `REVIEW.md` of its own. A guard in any level's `guards.yaml`
+holds; a repository's `.review/guards.yaml` adds guards and cannot lift
+the organization's ([format](plan/07-roadmap.md#open), Q-67).
+
+To use one:
+
+1. Protect its default branch: changes only through reviewed pull requests
+   (D-20). Whoever can push there changes what the bot is told in every
+   repository; it is prompt text, never code.
+2. Set `REVIEW_BOT_RULES_REPO` to its name (in this repository's owner),
+   and optionally `REVIEW_BOT_RULES_REF` to pin a commit.
+3. A private rules repository needs the [GitHub App](#identity-github_token-or-a-github-app)
+   installed on it as well, with **Contents: read**. The gate mints a token
+   for that repository alone and gives it only to the container that
+   fetches the rules. Without the App the gate uses its `GITHUB_TOKEN`,
+   which reads only a public rules repository.
+
+The gate fetches the files once it decides to review, from the default
+branch's head (or the pinned commit), never from a pull request, so a pull
+request cannot change the rules its own review uses, not even one to the
+rules repository itself. It hands them to the review job as the
+`review-bot-rules` artifact; the review mounts them read-only and records
+the repository and commit in the run record (`versions.rules`). Locally:
+`--rules-dir` and `--rules-ref`
+([running-dry-run.md](running-dry-run.md#central-rules)).
 
 ## Knowledge from another repository (prototype)
 

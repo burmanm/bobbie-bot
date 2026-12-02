@@ -142,6 +142,27 @@ if [[ -n "$knowledge" ]]; then
   knowledge_repo="${BASH_REMATCH[1]}" knowledge_ref="${BASH_REMATCH[3]}" knowledge_path="${BASH_REMATCH[4]}"
   [[ ! "/$knowledge_path/" =~ /\.\.?/ ]] || fail "invalid knowledge directory: $knowledge_path"
 fi
+# Central rules (R-9): the organization's rules repository, owner/name, at
+# its default branch's head or RB_RULES_REF. The gate fetches them once it
+# decides to review, in a container of their own that gets RB_RULES_TOKEN
+# as its only token (C-5: the App's, contents: read on the rules repository
+# alone); no other container sees that token. The workflow hands the copy
+# to the review job, which mounts it read-only at /rules, outside /agent.
+rules_repo="${RB_RULES_REPO:-}" rules_ref="${RB_RULES_REF:-}"
+if [[ -n "$rules_repo" ]]; then
+  [[ "$rules_repo" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || fail "rules-repo must be owner/name: $rules_repo"
+  [[ -z "$rules_ref" || "$rules_ref" =~ ^[0-9a-f]{40}$ ]] || fail "rules-ref must be a 40-hex commit SHA: $rules_ref"
+fi
+fetch_rules() {
+  local out="$work/rules-out" f
+  [[ -n "${RB_RULES_TOKEN:-}" ]] || fail "rules-repo is set but rules-token is empty"
+  rm -rf "$out" && mkdir -p "$out"
+  f=(fetch-rules --repo "$rules_repo" --for "$repo" --dest /rules-out/rules)
+  [[ -n "$rules_ref" ]] && f+=(--ref "$rules_ref")
+  untrusted env GH_TOKEN="$RB_RULES_TOKEN" docker run --rm --init --cap-drop ALL --security-opt no-new-privileges --read-only \
+    --tmpfs /tmp:rw,nosuid,nodev,size=64m --user "$(id -u):$(id -g)" -e HOME=/tmp -e GH_TOKEN -e GITHUB_API_URL \
+    -v "$out:/rules-out" "$image" "${f[@]}"
+}
 # An ACP agent definition (--acp-config): a file in the agent directory, so
 # it comes from the default branch like the rest of the configuration (F-7).
 acp_config="${RB_ACP_CONFIG:-}"
@@ -272,9 +293,13 @@ case "$cmd" in
     if [[ "${RB_IGNORE_CI:-}" == true && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then args+=(--ignore-ci); fi
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
     # Pass on only well-formed outputs.
+    reviewing=false
     while IFS= read -r line; do
       if [[ "$line" =~ ^[a-z-]+= && "$line" != *$'\r'* ]]; then echo "$line" >> "${GITHUB_OUTPUT:?}"; else fail "unexpected gate output line"; fi
+      [[ "$line" == review=true ]] && reviewing=true
     done < "$out/output"
+    # R-9: the rules only for a PR that is reviewed now.
+    if [[ -n "$rules_repo" && "$reviewing" == true ]]; then fetch_rules; fi
     cat "$out/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
     ;;
 
@@ -360,6 +385,12 @@ case "$cmd" in
       docker_args+=(-v "$work/knowledge:/knowledge:ro")
       args+=(--knowledge-dir /knowledge)
     fi
+    if [[ -n "$rules_repo" ]]; then
+      rules_in="$work/rules-in"
+      [[ -d "$rules_in" && ! -L "$rules_in" && -f "$rules_in/rules.json" && ! -L "$rules_in/rules.json" ]] || fail "rules-repo is set but $rules_in has no rules.json (the gate fetches the rules; the review job downloads them)"
+      docker_args+=(-v "$rules_in:/rules:ro")
+      args+=(--rules-dir /rules)
+    fi
     if [[ -n "$acp_config" ]]; then
       [[ -f "$installed/$acp_config" && ! -L "$installed/$acp_config" ]] || fail "acp-config is set but the agent directory has no file $acp_config"
       args+=(--acp-config "/agent/$acp_config")
@@ -436,6 +467,8 @@ case "$cmd" in
     out="$(workspace_dir out-dir "${RB_OUT_DIR:-}")" || exit 2
     args=(learn report --store /store --name "$name" --from-github --out /out)
     repo_flags
+    # R-9: shared lessons (L-3 level 5) name the rules repository as where they land.
+    if [[ -n "$rules_repo" ]]; then args+=(--rules-repo "$rules_repo"); fi
     if [[ -n "${RB_SINCE:-}" ]]; then
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z)?$ ]] || fail "since must be a date or an ISO time in UTC"
       args+=(--since "$RB_SINCE")
@@ -452,6 +485,8 @@ case "$cmd" in
     store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
     args=(learn propose --store /store --name "$name")
     repo_flags
+    # R-9: proposals whose target is the rules repository's REVIEW.md become PRs there.
+    if [[ -n "$rules_repo" ]]; then args+=(--rules-repo "$rules_repo"); fi
     if [[ -n "${RB_MAX_OPEN:-}" ]]; then
       [[ "$RB_MAX_OPEN" =~ ^[0-9]{1,2}$ ]] || fail "invalid max-open: $RB_MAX_OPEN"
       args+=(--max-open "$RB_MAX_OPEN")

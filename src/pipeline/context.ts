@@ -4,7 +4,7 @@
  * look-alikes neutralized (C-3: hygiene, not the defence). Knowledge files
  * from the base branch go in verbatim.
  */
-import { areasFor, type Exclusion, type ReviewArea, type SoftSkip } from "../core/index.ts";
+import { areasFor, type Exclusion, isRulesDisplayPath, type ReviewArea, type SoftSkip } from "../core/index.ts";
 import type { PrComment, PullRequestInfo } from "../platform/index.ts";
 import type { PatchFile } from "./deterministic.ts";
 import type { Knowledge, KnowledgeFile } from "./knowledge.ts";
@@ -100,6 +100,20 @@ export function buildContext(c: ContextInput): string {
   if (c.hasModcache) out.push("The dependency source cache is available as the `modcache` root.", "");
   else out.push("No dependency source cache is available in this run.", "");
 
+  const rules = c.knowledge.rules;
+  if (rules !== undefined && rules.reviews.length + rules.guidelines.length > 0) {
+    // R-9: organization first, then the repository's central file; the repository's own files follow below.
+    out.push(`## Central rules (\`${rules.repo}\` at \`${short(rules.sha)}\`)`, "");
+    out.push(
+      "These come from the organization's rules repository and apply to every file of this pull request, in addition to the repository knowledge below. They are listed least specific first: `rules:org/` for the whole organization, then `rules:repos/<name>/` for this repository. Where two of them disagree, the more specific one wins, and the repository's own `REVIEW.md` below wins over both. Their skip paths and nit caps are already applied.",
+      "",
+    );
+    for (const level of ["org", "repo"] as const) {
+      for (const f of rules.reviews.filter((x) => x.level === level)) out.push(knowledgeBlock(f, "all files"), "");
+      for (const f of rules.guidelines.filter((x) => x.level === level)) out.push(knowledgeBlock(f), "");
+    }
+  }
+
   out.push(`## Repository knowledge (base \`${short(c.knowledgeSha)}\`)`, "");
   if (c.knowledgeEditedByPr.length > 0) {
     out.push(
@@ -116,7 +130,9 @@ export function buildContext(c: ContextInput): string {
       "|---|---|",
     );
     for (const p of c.patches) {
-      const applying = areasFor(c.areas ?? [], p.path).map((a) => `\`${cell(a.path)}\``);
+      const applying = areasFor(c.areas ?? [], p.path)
+        .filter((a) => !isRulesDisplayPath(a.path))
+        .map((a) => `\`${cell(a.path)}\``);
       out.push(`| \`${cell(p.path)}\` | ${applying.join(", ") || "`REVIEW.md`"} |`);
     }
     out.push("");

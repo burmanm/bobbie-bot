@@ -4,7 +4,7 @@
  * proves the harness, not review quality (E-4).
  */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -181,6 +181,29 @@ test("a knowledge version is a variant input, per repository (E-4)", async () =>
   const files = (c: string) => JSON.parse(readFileSync(join(o.outDir, "kn", c, "run-1.record.json"), "utf8")).run.knowledgeFiles as string[];
   assert.ok(files("store-reset").some((f) => f.includes(knowledge)), files("store-reset").join());
   assert.ok(!files("cache-ttl").some((f) => f.includes(knowledge)), "another repository keeps its base tree's knowledge");
+});
+
+test("central rules are a variant input (R-9): two variants differing only in their rules give different contexts, each record naming its commit", async () => {
+  const rules = (name: string, text: string, sha: string) => {
+    const dir = join(work, name);
+    mkdirSync(join(dir, "org"), { recursive: true });
+    writeFileSync(join(dir, "org", "REVIEW.md"), text);
+    return { dir, ref: `example/rules@${sha.repeat(40)}` };
+  };
+  const spec = (name: string, r: { dir: string; ref: string }) => ({ name, scripts: join(CORPUS, "scripts", "baseline"), rules: r });
+  const [a, b] = parseVariants(
+    JSON.stringify({ variants: [spec("rules-a", rules("rules-a", "# Org\n\nRULE A\n", "a")), spec("rules-b", rules("rules-b", "# Org\n\nRULE B\n", "b"))] }),
+    work,
+  );
+  const o = options({ runsPerCase: 1, cases: [loaded.corpus.cases[0]!], variants: [a!, b!] });
+  await replayCorpus(o);
+  const run = (v: string) => JSON.parse(readFileSync(join(o.outDir, v, "store-reset", "run-1.record.json"), "utf8")).run as { versions: { rules?: { sha: string } }; knowledgeFiles: string[] };
+  assert.equal(run("rules-a").versions.rules?.sha, "a".repeat(40));
+  assert.equal(run("rules-b").versions.rules?.sha, "b".repeat(40));
+  const orgFile = (v: string) => run(v).knowledgeFiles.find((f) => f.startsWith("rules:org/REVIEW.md#sha256="));
+  assert.ok(orgFile("rules-a") !== undefined && orgFile("rules-b") !== undefined);
+  assert.notEqual(orgFile("rules-a"), orgFile("rules-b"), "a different rule reached the reviewer");
+  assert.throws(() => parseVariants(JSON.stringify({ variants: [{ name: "x", scripts: "s", rules: { dir: "r", ref: "example/rules@main" } }] }), work), /rules\/ref/);
 });
 
 test("a stopped eval ends with no result", async () => {

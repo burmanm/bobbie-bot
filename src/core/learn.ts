@@ -201,6 +201,31 @@ export const LearnRepo = Type.Object(
 );
 export type LearnRepo = Static<typeof LearnRepo>;
 
+/**
+ * A lesson seen in two or more repositories (L-3 level 5): clusters of the
+ * same kind of comment, each at the threshold in its own repository. It
+ * lands in the organization's rules repository (`org/REVIEW.md`, R-9) or in
+ * the shared guidelines' source-of-truth repository, never in one
+ * repository's `REVIEW.md` alone.
+ */
+export const SharedLesson = Type.Object(
+  {
+    /** Stable across runs: the key's hash. */
+    id: Id,
+    kind: Type.Union([Type.Literal("outcomes"), Type.Literal("missed")]),
+    outcome: Type.Optional(Type.Enum(OUTCOMES)),
+    category: Type.Optional(Category),
+    pattern: Type.String(),
+    action: Type.Enum(LEARN_ACTIONS),
+    /** Each repository's cluster, by repository. */
+    repos: Type.Array(Type.Object({ repo: Type.String(), cluster: Id, prs: Count }, { additionalProperties: false }), { minItems: 2 }),
+    /** Where it would land: `<rules repository>:org/REVIEW.md`, or absent when no rules repository was named. */
+    target: Type.Optional(Type.String()),
+  },
+  { additionalProperties: false },
+);
+export type SharedLesson = Static<typeof SharedLesson>;
+
 export const LearnReport = Type.Object(
   {
     tool: Type.Literal(RUN_RECORD_TOOL),
@@ -213,6 +238,10 @@ export const LearnReport = Type.Object(
     since: Type.Optional(IsoDate),
     minPrs: Type.Integer({ minimum: 1 }),
     repos: Type.Array(LearnRepo),
+    /** L-3 level 5: lessons over the threshold in two or more repositories. */
+    shared: Type.Optional(Type.Array(SharedLesson)),
+    /** The organization's rules repository (R-9), where shared lessons land. */
+    rulesRepo: Type.Optional(Type.String()),
   },
   { additionalProperties: false },
 );
@@ -238,6 +267,8 @@ export interface LearnInput {
   minPrs?: number;
   /** L-6's window for "not cited", in days. */
   pruneDays?: number;
+  /** The organization's rules repository (R-9), owner/name: shared lessons name its `org/REVIEW.md`. */
+  rulesRepo?: string;
   repos: readonly LearnInputRepo[];
 }
 
@@ -395,6 +426,37 @@ export function clusterMissed(repo: string, locations: readonly MissedLocation[]
   return out.sort((a, b) => Number(b.meetsThreshold) - Number(a.meetsThreshold) || b.prs.length - a.prs.length || b.count - a.count || cmp(a.id, b.id));
 }
 
+/**
+ * Shared lessons (L-3 level 5, R-9): the same outcome, category and place
+ * (first directory and kind of file) at the threshold in two or more
+ * repositories, for a cluster whose action is a `REVIEW.md` line; missed
+ * issues by place alone. The cited rule is not compared: each repository
+ * cites its own `REVIEW.md` (Q-70).
+ */
+export function sharedLessons(repos: readonly LearnRepo[], rulesRepo?: string): SharedLesson[] {
+  const by = new Map<string, SharedLesson>();
+  const add = (key: string, base: Omit<SharedLesson, "id" | "repos">, repo: string, cluster: string, prs: number) => {
+    const l = by.get(key) ?? { id: shortId(`shared\n${key}`), ...base, repos: [] };
+    if (!l.repos.some((r) => r.repo === repo)) l.repos.push({ repo, cluster, prs });
+    by.set(key, l);
+  };
+  for (const r of repos) {
+    for (const c of r.clusters) {
+      if (!c.meetsThreshold || !(DRAFTABLE_ACTIONS as readonly string[]).includes(c.action)) continue;
+      add(JSON.stringify(["outcomes", c.outcome, c.category, c.pattern]), { kind: "outcomes", outcome: c.outcome, category: c.category, pattern: c.pattern, action: c.action }, r.repo, c.id, c.prs.length);
+    }
+    for (const m of r.missed) {
+      if (!m.meetsThreshold) continue;
+      add(JSON.stringify(["missed", m.pattern]), { kind: "missed", pattern: m.pattern, action: "focus-on" }, r.repo, m.id, m.prs.length);
+    }
+  }
+  const target = rulesRepo === undefined ? undefined : `${rulesRepo}:org/REVIEW.md`;
+  return [...by.values()]
+    .filter((l) => l.repos.length >= 2)
+    .map((l) => ({ ...l, repos: [...l.repos].sort((a, b) => cmp(a.repo, b.repo)), ...(target === undefined ? {} : { target }) }))
+    .sort((a, b) => b.repos.length - a.repos.length || b.repos.reduce((n, r) => n + r.prs, 0) - a.repos.reduce((n, r) => n + r.prs, 0) || cmp(a.id, b.id));
+}
+
 /** The outcomes `buildLearnReport` selects for a repository: decided at or after `since`. */
 export function selectOutcomes(outcomes: readonly PrOutcomes[], since?: string): Entry[] {
   const from = sinceMs(since);
@@ -465,6 +527,12 @@ export function buildLearnReport(input: LearnInput): LearnReport {
     repos,
   };
   if (input.since !== undefined) report.since = new Date(from).toISOString().slice(0, 10);
+  if (input.rulesRepo !== undefined) {
+    if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(input.rulesRepo)) throw new Error(`invalid rules repository: ${JSON.stringify(input.rulesRepo)}`);
+    report.rulesRepo = input.rulesRepo;
+  }
+  const shared = sharedLessons(repos, input.rulesRepo);
+  if (shared.length > 0) report.shared = shared;
   return report;
 }
 
@@ -664,15 +732,45 @@ export function renderLearnMarkdown(r: LearnReport, o: LearnMarkdownOptions = {}
     "",
   ];
   if (r.repos.length === 0) out.push("No repositories in the store for this reviewer.", "");
+  if (r.shared !== undefined && r.shared.length > 0) out.push(...sharedMarkdown(r));
   for (const repo of r.repos) out.push(...renderLearnRepoMarkdown(r, repo, o));
   return `${out.join("\n").trimEnd()}\n`;
+}
+
+function sharedMarkdown(r: LearnReport): string[] {
+  const where =
+    r.rulesRepo === undefined
+      ? "the organization's rules repository (`org/REVIEW.md`, R-9) or the shared guidelines' source-of-truth repository"
+      : `${untrustedCell(r.rulesRepo)}: \`org/REVIEW.md\``;
+  const out = [
+    "## Shared lessons (L-3 level 5)",
+    "",
+    `The same kind of comment at the threshold in two or more repositories. Such a lesson belongs in ${where}, not in each repository's \`REVIEW.md\`.`,
+    "",
+  ];
+  out.push(
+    ...markdownTable(
+      ["Lesson", "Action", "Outcome", "Category", "Where", "Repositories (cluster, PRs)"],
+      r.shared!.map((l) => [
+        untrustedCell(l.id),
+        ACTION_TEXT[l.action],
+        l.outcome ?? "missed",
+        l.category ?? "",
+        untrustedCell(l.pattern),
+        l.repos.map((x) => `${untrustedCell(x.repo)} (${untrustedCell(x.cluster)}, ${x.prs})`).join(", "),
+      ]),
+    ),
+  );
+  return out;
 }
 
 /** A learn report holding only `repo`'s entry (for its issue and its files). */
 export function learnReportFor(r: LearnReport, repo: string): LearnReport {
   const entry = r.repos.find((x) => x.repo === repo);
   if (entry === undefined) throw new Error(`no ${repo} in the learn report`);
-  return { ...r, repo, repos: [entry] };
+  const { shared, ...rest } = r;
+  const mine = (shared ?? []).filter((l) => l.repos.some((x) => x.repo === repo));
+  return { ...rest, repo, repos: [entry], ...(mine.length === 0 ? {} : { shared: mine }) };
 }
 
 /** The hidden first line that marks a repository's report issue (L-8: one per repository and reviewer). */

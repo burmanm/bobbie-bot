@@ -90,3 +90,22 @@ test("the learner has no read tools and an empty root: a read call is not allowe
   const r = await draftProposals({ report: learnReport(), repo: "o/r", reviewMd: { text: REVIEW_MD }, agentStep, model, modelSpec: "scripted/learner", existing: new Set(), maxDrafts: 1 });
   assert.equal(r.proposals[0]!.status, "declined");
 });
+
+test("R-9: a draft for the rules repository edits the target file, says where it applies, and stores the target", async () => {
+  const ORG_MD = "# Organization\n\n## Don't flag\n\n- Generated code.\n";
+  const { agentStep, model } = setup({ learner: [submit({ op: "add", section: "Don't flag", text: "Per-request caches: they are not shared.", rationale: "r" }), { text: "Done." }] });
+  const target = { repo: "o/review-rules", path: "org/REVIEW.md" };
+  const r = await draftProposals({ report: learnReport(), repo: "o/r", reviewMd: { text: ORG_MD }, target, agentStep, model, modelSpec: "scripted/learner", existing: new Set(), maxDrafts: 1 });
+  const p = r.proposals[0]!;
+  assert.ok(Value.Check(LearnProposal, p), JSON.stringify([...Value.Errors(LearnProposal, p)].slice(0, 3)));
+  assert.equal(p.status, "drafted");
+  assert.deepEqual(p.target, target);
+  assert.ok(applyReviewMdEdit(ORG_MD, p.edit!).ok);
+  const prompt = learnerPrompt("o/r", draftTargets(learnReport().repos[0]!)[0]!, ORG_MD, target);
+  assert.match(prompt, /edit of org\/REVIEW\.md in the organization's rules repository o\/review-rules, which applies to every repository/);
+  assert.match(prompt, /## org\/REVIEW\.md on the default branch/);
+  assert.match(learnerPrompt("o/r", draftTargets(learnReport().repos[0]!)[0]!, ORG_MD, { repo: "o/review-rules", path: "repos/r/REVIEW.md" }), /this repository's central review guidance/);
+  // A target outside the two levels is not a valid proposal.
+  assert.ok(!Value.Check(LearnProposal, { ...p, target: { repo: "o/review-rules", path: "repos/../REVIEW.md" } }));
+  assert.ok(!Value.Check(LearnProposal, { ...p, target: { repo: "o/review-rules", path: ".github/workflows/x.yml" } }));
+});

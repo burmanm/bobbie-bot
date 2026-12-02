@@ -65,6 +65,8 @@ export const REVIEW_OPTIONS = {
     "knowledge-dir": { type: "string" },
     "agent-dir": { type: "string" },
     guidelines: { type: "string", multiple: true },
+    "rules-dir": { type: "string" },
+    "rules-ref": { type: "string" },
     model: { type: "string", multiple: true },
     thinking: { type: "string", multiple: true },
     providers: { type: "string", multiple: true },
@@ -100,6 +102,7 @@ export const REVIEW_PATH_OPTIONS = [
   "knowledge-dir",
   "agent-dir",
   "guidelines",
+  "rules-dir",
   "acp-config",
   "script",
   "modcache",
@@ -125,6 +128,12 @@ export const REVIEW_OPTIONS_USAGE = `Source:
 Knowledge (default: AGENTS.md, REVIEW.md, .review/*-guidelines.md from the base tree):
   --knowledge-dir <dir>    Read AGENTS.md, REVIEW.md, .review/ from here instead
   --guidelines <file>      Add a guidelines file (repeatable)
+  --rules-dir <dir>        Central rules (R-9): the organization's rules
+                           repository (a clone, or the gate's copy), whose
+                           org/ and repos/<name>/ add to the knowledge above
+  --rules-ref <o/r@sha>    The rules repository and commit the directory
+                           holds, for the run record; needed when it has no
+                           rules.json (the gate's copy has one)
 
 Configuration (F-7): the agent directory's settings.json, then the flags
 below, then .review/review-bot.yaml on the base branch, which can only
@@ -318,7 +327,7 @@ function runsDir(args: ReviewArgs): string {
 
 /** Directories known before the run that a configured package must stay out of (C-3a, F-7). */
 function knownRoots(args: ReviewArgs): string[] {
-  const dirs = [args.fixture, args["repo-dir"], args["snapshot-dir"], args["knowledge-dir"], args.modcache].filter((d): d is string => d !== undefined);
+  const dirs = [args.fixture, args["repo-dir"], args["snapshot-dir"], args["knowledge-dir"], args["rules-dir"], args.modcache].filter((d): d is string => d !== undefined);
   return [...dirs.map((d) => resolve(d)), runsDir(args)];
 }
 
@@ -501,6 +510,7 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
         : { agent: { dir: agentDir, settings, models: () => createModelRuntime({ ...extraProviders, agentDir }) } }),
       ...(args.name === undefined ? {} : { name: args.name }),
       knowledgeOverride,
+      ...(args["rules-dir"] === undefined ? {} : { rules: { dir: resolve(args["rules-dir"]), ...(args["rules-ref"] === undefined ? {} : { ref: args["rules-ref"] }) } }),
       ...(modcache === undefined ? {} : { modcache }),
       runsDir: runsDir(args),
       trigger: live ? entry.trigger : replay === undefined ? `${entry.trigger}-dry-run` : `${entry.trigger}-dry-run-replay`,

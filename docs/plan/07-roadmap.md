@@ -412,9 +412,60 @@ added [D-20](README.md#key-decisions).
   can become a PR to the rules repository instead of to the shared
   guidelines.
 
+Built on the knowledge prototype of R-2 (the action's `knowledge` input,
+`--knowledge-dir`): another repository's files could already replace the
+base branch's, but not add to them, with no level, no precedence and no
+commit in the run record. The steps below are what was missing.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Central rules in the review ([A-5](02-architecture.md#a-5--knowledge-sources), D-20): a rules tree's `org/` and `repos/<name>/` (`REVIEW.md`, `<name>-guidelines.md`) read next to the base branch's files; given to the reviewer organization first, the repository's own last; their skip paths and nit caps combine as area files do; the run record names the rules repository and commit; `review --rules-dir`, with the commit from `rules.json` or `--rules-ref`; on a PR to the rules repository itself, `org/` and `repos/` count as knowledge the PR edits | With the scripted model, a skip path that exists only in `org/REVIEW.md` keeps a file out of the review, and the context lists the levels in order; the record has the rules commit; a rules directory with no named commit is refused; nothing outside the two level directories is read |
+| 2 | Guards for R-10: the `guards.yaml` schema at each level (organization, central per repository, the repository's `.review/guards.yaml` on the base branch), merged so that a guard at any level holds; matching as pure code in `core`; loaded and recorded by the review, acted on by nothing yet | A repository's file cannot remove, disable or narrow an organization guard, by the same id or otherwise; an unreadable guard file holds as a guard on every PR; fixtures for each condition |
+| 3 | Fetching the rules in CI ([C-3](06-ci-and-security.md#c-3--trust-model), [C-5](06-ci-and-security.md#c-5--credentials-and-identity)): `review-bot fetch-rules` copies only those files from the rules repository's default branch head or a pinned commit, through the API; the gate fetches them once it decides to review, with a token of its own (the App's, `contents: read` on the rules repository alone) that no other container gets; they reach the review job as an artifact of their own, mounted read-only | A fake GitHub: other paths, symlinks, too many files or bytes are refused, and the commit is the default branch head's, never a PR's; `run.sh`: only the fetch container gets the rules token, the review mounts the rules read-only; the workflow's rules token asks for `contents: read` only |
+| 4 | Rules in the eval ([E-2](05-evaluation.md#e-2--corpus), Q-33): a variant may name a rules directory, read as the review reads it | Two variants differing only in their rules give different contexts on the same case; the run record of each names its rules commit |
+| 5 | Shared lessons ([L-3](04-learning-loop.md#l-3--where-a-lesson-lands) level 5) in the learn report: the same kind of comment over the threshold in two or more repositories, with the rules repository's `org/REVIEW.md` as where it would land | A fixture store with the same cluster in two repositories lists one shared lesson naming both; one repository alone, or one under the threshold, gives none |
+| 6 | Learn PRs to the rules repository: a proposal may target `org/REVIEW.md` or `repos/<name>/REVIEW.md` there; drafting reads that file, validation replays with the edited rules as the candidate, and `learn propose` opens the PR on the rules repository under the same budget, markers and blob checks | A fake GitHub: the PR edits only the target file on an `agent/review-learn/*` branch of the rules repository; a target changed since drafting is not overwritten; a repository with no `REVIEW.md` of its own but a central one gets its proposals there |
+
+Steps 1 to 6 implemented 2026-12-02 (branch `claude/r9-rules-0fa4c5`, on
+top of R-6's branch), tested with fakes, local directories and pi's
+scripted provider only. The review reads `--rules-dir` (with `rules.json`
+or `--rules-ref`) next to the base branch's files and records the rules
+commit in `versions.rules`; `review-bot fetch-rules` and the reference
+workflow fetch the rules in the gate with a token of their own and hand
+them to the review job as the `review-bot-rules` artifact
+(`REVIEW_BOT_RULES_REPO`, `REVIEW_BOT_RULES_REF`); guards are merged and
+recorded for R-10; eval variants take `rules`; the learn report lists
+shared lessons; learn proposals can target the rules repository. The
+choices are Q-64 to Q-71, H-83 to H-85, and the "As built" notes in
+[02-architecture.md](02-architecture.md) (A-5, A-6),
+[06-ci-and-security.md](06-ci-and-security.md) (C-3, C-5) and
+[04-learning-loop.md](04-learning-loop.md) (L-3, L-4). Not built: the
+console editing rules by PR (R-8 has no console yet); acting on guards
+(R-10); central `AGENTS.md`, bot settings and per-area files (Q-64);
+drafting a shared lesson as such, and replaying more than one
+repository's PRs for an `org/REVIEW.md` edit (Q-71); enforcing that the
+rules repository's default branch takes only reviewed PRs, which is its
+branch protection (Q-69).
+
 Exit: a rule that exists only in the rules repository changes a review;
 the run record names the rules SHA; a PR to the reviewed repository cannot
 change the rules its own review used.
+
+Status 2026-12-02: the exit is met offline and not yet on GitHub. With the
+scripted model, a skip path that exists only in `org/REVIEW.md` keeps a
+file out of the review and the central files reach the reviewer in order
+(`src/pipeline/run.test.ts` "central rules"); the run record names the
+rules repository and commit; the rules are read from the rules
+repository's default branch head or a pinned commit and never from a PR,
+with a token no other container gets (`src/ci/rules.test.ts`,
+`src/ci/run-sh.test.ts`, `src/ci/workflow.test.ts`, H-83). Not exercised:
+a real rules repository, the App installed on it and a review job reading
+it on GitHub, and a model following a central rule rather than a scripted
+one. Those need real-world setup: a rules repository with branch
+protection, the App's installation and the variables in a pilot
+repository.
 
 ## R-10 — Auto-merge rules
 
@@ -479,6 +530,12 @@ In order, each step one change that passes typecheck and tests:
 | # | Step | Done when |
 |---|---|---|
 | 1 | Rule and guard schema; evaluator as pure code in `core` | Fixtures for each condition and each guard; a guard at any level blocks; a PR touching a never-eligible file is never eligible |
+
+Guards already exist (R-9 step 2): `guards.yaml` at the organization, central
+per-repository and repository levels, the schema and the merge in
+`src/core/guards.ts` (`mergeGuards`, `matchGuards`), and the review records
+which guards match a PR in `02-deterministic.json`. Step 1 adds the rules
+and the evaluator that uses them.
 | 2 | Verdict in the run record, shadow only | Recorded on every run, published nowhere; changes nothing on the PR |
 | 3 | Shadow outcomes in the harvest, per-PR record and report | Each "would have merged" PR on a fixture timeline is matched with what followed: change requests, people's findings, revert |
 | 4 | Verdict published on the PR; review-process acts on it | A rule switched to acting causes a merge through the state workflow; a push before the merge withdraws it |
@@ -554,7 +611,7 @@ until the owner decides otherwise.
 | Q-30 | Does a Nit at an expected Important issue's place count as an Important hit? | **As built:** no; it counts for known-bad hit only ([E-3](05-evaluation.md#e-3--metrics)) |
 | Q-31 | Should a replay also cover later rounds (incremental scope, re-checks of earlier findings)? | **As built:** every replay is a first-round full review, with the bot's earlier comments hidden; rounds are measured online only ([E-4](05-evaluation.md#e-4--replay-harness)) |
 | Q-32 | Should the eval use the dependency source cache by default? | **As built:** off unless `--modcache` is given, so a replay does not depend on the machine; claims about library code then cannot be checked against the source ([E-4](05-evaluation.md#e-4--replay-harness)) |
-| Q-33 | Where does a case's knowledge come from: a recorded knowledge SHA, or the case's base tree? | **As built:** the base tree (D-7); a knowledge version under test is a directory in a variant, not a git ref ([E-2](05-evaluation.md#e-2--corpus)) |
+| Q-33 | Where does a case's knowledge come from: a recorded knowledge SHA, or the case's base tree? | **As built:** the base tree (D-7); a knowledge version under test is a directory in a variant, not a git ref ([E-2](05-evaluation.md#e-2--corpus)). Central rules (R-9) likewise: a variant's `rules` directory with the commit it holds, applied to every case; a run record's rules commit is not replayed by itself |
 | Q-34 | Which week does a PR count in, and are open PRs in any week? | **As built:** the ISO week (Monday, UTC) of its merge or close; open PRs are in no week, only in an "open now" count ([Aggregates](10-metrics.md#aggregates)) |
 | Q-35 | Are rounds to pass and timings over merged PRs only? | **As built:** yes; closed-unmerged PRs are in every other number ([Aggregates](10-metrics.md#aggregates)) |
 | Q-36 | Whose `[wrong]` / `[intentional]` / `[not-worth-it]` replies count in the report's outcome shares? | **As built:** everyone's, the PR author's and bots' included, over findings with an outcome; L-8's maintainer-only rule applies to the learn job only ([Aggregates](10-metrics.md#aggregates)) |
@@ -585,3 +642,11 @@ until the owner decides otherwise.
 | Q-61 | What does a promoted check look like (L-5 step 1)? | **As built:** a POSIX shell script under `.review/checks/<id>/` (`find` and `grep -E`, exit 1 on a hit, prints the number of files checked, never scans `.review/`), with `must-flag/` and `must-not-flag/` copies of the history's files (a dot directory, so Go and most linters skip them) and `test.sh`. Built only from a detector with one search whose pattern is in the subset ripgrep, `grep -E` and JavaScript read alike (no backslash classes, no quantifier after a quantifier such as lazy `+?`), and whose path is a plain directory; anything else is refused, never rewritten. Enabling a linter rule, an AST rule (`ast-grep`, `semgrep`) or a Go program, which L-5 prefers, needs a model or per-language knowledge and is not built |
 | Q-62 | Which `REVIEW.md` line does a check replace (L-5 step 5)? | **As built:** the item the cluster's first cited rule names (`Focus on 1`), deleted only when that matches the default branch's `REVIEW.md` and deletes mechanically. A rule naming a whole section, another file, or nothing: no line is deleted and the PR says why |
 | Q-63 | Does a check PR also add the check to CI ("adding the check to CI and to the local check command", L-5 step 5)? | **As built:** no: the PR adds `.review/checks/<id>/` and removes the `REVIEW.md` line, and its description gives the command to add (`sh .review/checks/<id>/test.sh && sh .review/checks/<id>/check.sh`). Editing `.github/workflows/` needs the App's `workflows` permission and each repository's check command differs; the learn job's PRs never write `.github/`. Merging before wiring it in removes the line with no check in its place, which the PR warns about. Check PRs share the review budget and come after `REVIEW.md` proposals |
+| Q-64 | What does a rules repository hold, and how is it laid out (R-9)? | **As built:** `org/` and `repos/<name>/` (the reviewed repository's name without the owner, one rules repository per organization); in each, only `REVIEW.md`, `<name>-guidelines.md` and `guards.yaml`, nothing in subdirectories. No central `AGENTS.md` (it describes one codebase) and no central bot settings: the operator's agent directory, which can already come from an organization repository (`agent-dir-repo`), holds those. Per-area central files (`repos/<name>/pkg/REVIEW.md`) are not read |
+| Q-65 | How do central `REVIEW.md` files combine with the repository's own in what is parsed mechanically (R-9)? | **As built:** like area files ([A-5](02-architecture.md#a-5--knowledge-sources)): every level's "Skip these paths" applies, so a repository cannot un-skip what the organization skips, and a nit is posted only while every cap still has room, so the strictest cap holds. "The repository wins on conflict" holds for the text the reviewer reads, which comes in order with that instruction. The alternative, the repository's own cap and skip list replacing the central ones, would let a repository raise the organization's cap |
+| Q-66 | Does a central `REVIEW.md` onboard a repository that has none of its own (A-5 "No `REVIEW.md` → no review")? | **As built:** `repos/<name>/REVIEW.md` does: it is that repository's file, kept centrally. `org/REVIEW.md` alone does not, or every repository the workflow is installed in would be reviewed before its owners wrote anything (RP Phase 2 and 3) |
+| Q-67 | What is a guard, and what happens to a guard file that cannot be read (R-9 for R-10)? | **As built:** `guards.yaml` holds `guards:`, a list of `{id, reason, paths, authors, repos}`; a guard matches when every condition it sets matches (a list matches on any entry; `paths` in `REVIEW.md`'s glob dialect over every changed path, new and old names; `repos` by name or `owner/name`), and a guard with no condition matches every PR. There is no key to disable, lift or narrow one, and an unknown key makes the file invalid. A file that is not YAML or not this schema holds as one guard on every PR until it is fixed (fail closed), so a typo in a guard file stops auto-merge rather than lifting the guard. Labels, sizes and other conditions belong to R-10's rules |
+| Q-68 | Where and with which token are the central rules fetched, and how do they reach the review (R-9, C-5)? | **As built:** in the gate job, after the gate decides to review (no fetch on sweeps and skips), in a container of its own with a second App token, `contents: read` on the rules repository alone; without the App, the gate's `GITHUB_TOKEN`, which reads only a public rules repository. The rules repository is named within the reviewed repository's owner (`REVIEW_BOT_RULES_REPO` is a name, so the App token can be scoped to it). The copy goes to the review job as an artifact of its own, not inside the agent directory as the knowledge prototype does, so it does not pass through the setup job and needs no agent directory |
+| Q-69 | At which commit are the central rules read (R-9 "read at a recorded SHA")? | **As built:** the rules repository's default branch head when the gate runs, recorded in `rules.json` and the run record, or a commit pinned with `REVIEW_BOT_RULES_REF`. Head means a merged rule applies to the next review without touching every repository; pinning means a change needs a variable update. Nothing checks that the default branch only takes reviewed PRs: that is the rules repository's branch protection (D-20) |
+| Q-70 | When is a lesson the same in two repositories (L-3 level 5)? | **As built:** clusters with the same outcome, category and place (first directory and kind of file), each at the threshold in its own repository and with a `REVIEW.md` action; missed issues at the same place likewise. The cited rule is not compared, since each repository cites its own `REVIEW.md`, so two different rules on the same kind of code can be grouped. Fixed clusters and check candidates are never shared lessons: a check is per repository. The report lists them and names `org/REVIEW.md` of the rules repository (`--rules-repo`); nothing drafts one by itself |
+| Q-71 | Which learn proposals go to the rules repository, and under which budget (R-9, L-3 level 5)? | **As built:** those drafted with `learn draft --target org\|repo`, and, with `--from-github --rules-repo`, those of a repository that has no `REVIEW.md` of its own but a central one. A proposal is drafted from one repository's cluster even for `org/REVIEW.md`; validation replays that repository's PRs only, and the PR says the line applies to every repository. A shared lesson (Q-70) is not drafted as such. The budget (2 open) is counted per repository a PR is opened on, so the rules repository has its own; "already proposed" looks in both repositories. The learn App needs write access to the rules repository |

@@ -42,7 +42,12 @@ interface Setup {
   /** Does each side's scripted model report the finding? */
   baseline: boolean;
   candidate: boolean;
+  /** R-9: the edit targets the rules repository's org/REVIEW.md. */
+  rules?: boolean;
 }
+
+const ORG_MD = "# Organization\n\n## Don't flag\n\n- Generated code.\n";
+const RULES_REF = `example/rules@${"9".repeat(40)}`;
 
 async function setup(s: Setup) {
   const dir = join(work, `t${n++}`);
@@ -55,8 +60,13 @@ async function setup(s: Setup) {
   mkdirSync(knowledge, { recursive: true });
   writeFileSync(join(knowledge, "REVIEW.md"), REVIEW_MD);
   writeFileSync(join(knowledge, "AGENTS.md"), readFileSync(join(PR_DIR, "base", "AGENTS.md"), "utf8"));
+  const rulesDir = join(dir, "rules");
+  mkdirSync(join(rulesDir, "org"), { recursive: true });
+  writeFileSync(join(rulesDir, "org", "REVIEW.md"), ORG_MD);
+  writeFileSync(join(rulesDir, "README.md"), "not copied");
+  const drafted = s.rules === true ? ORG_MD : REVIEW_MD;
   const edit = s.edit ?? { op: "add", section: "Don't flag", text: "Put after Reset in pkg/store: Reset is never called in production." };
-  const applied = applyReviewMdEdit(REVIEW_MD, edit);
+  const applied = applyReviewMdEdit(drafted, edit);
   assert.ok(applied.ok);
   const line = s.unwantedLine;
   const proposal: LearnProposal = {
@@ -81,7 +91,8 @@ async function setup(s: Setup) {
             findings: line === undefined ? [] : [{ prNumber: PR.number, commentId: "1", runId: "run-42", fingerprint: FP, path: "pkg/store/store.go", startLine: line, endLine: line, tag: "important", mechanizable: false, counted: true }],
             missed: [],
           },
-    reviewMd: { sha256: sha(REVIEW_MD) },
+    ...(s.rules === true ? { target: { repo: "example/rules", path: "org/REVIEW.md" } } : {}),
+    reviewMd: { sha256: sha(drafted) },
     status: "drafted",
     edit,
     editedSha256: sha(applied.text),
@@ -99,7 +110,7 @@ async function setup(s: Setup) {
     validateProposal({
       store,
       proposal,
-      knowledgeDir: knowledge,
+      ...(s.rules === true ? { rulesDir, rulesRef: RULES_REF } : { knowledgeDir: knowledge }),
       variants,
       runsPerCase: 2,
       outDir: join(dir, "out"),
@@ -111,7 +122,7 @@ async function setup(s: Setup) {
         return { reader: fixture, snapshots: fixture.snapshots() };
       },
     });
-  return { store, proposal, run, dir, knowledge };
+  return { store, proposal, run, dir, knowledge, rulesDir };
 }
 
 test("Don't flag: passes when the unwanted finding goes and nothing fixed is lost; stored in the proposal with the eval report", async () => {
@@ -186,4 +197,27 @@ test("a source PR without a stored run record is not replayed, and says so", asy
   });
   assert.deepEqual(r.validation.skipped, [{ prNumber: 99, reason: "no stored run record of the PR to replay" }]);
   assert.match(r.validation.reasons.join(" "), /PR 99 not replayed/);
+});
+
+test("R-9: a proposal for the rules repository replays with the rules as both sides and its target edited in the candidate; the base trees keep the repository's own knowledge", async () => {
+  const { run, dir, store, proposal } = await setup({ action: "dont-flag", unwantedLine: 31, baseline: true, candidate: false, rules: true });
+  const r = await run();
+  assert.equal(r.validation.verdict, "pass", r.validation.reasons.join("; "));
+  assert.equal(readFileSync(join(dir, "out", "rules", "baseline", "org", "REVIEW.md"), "utf8"), ORG_MD);
+  assert.match(readFileSync(join(dir, "out", "rules", "candidate", "org", "REVIEW.md"), "utf8"), /- Put after Reset in pkg\/store/);
+  assert.ok(!existsSync(join(dir, "out", "rules", "candidate", "README.md")), "only the files the review reads are copied");
+  assert.ok(!existsSync(join(dir, "out", "knowledge")), "no knowledge override: the cases' base trees apply");
+  assert.equal((await store.getProposal(proposal.repo, proposal.id))?.validation?.verdict, "pass");
+});
+
+test("R-9: a rules proposal without the rules directory, or with one not drafted against, is refused before any replay", async () => {
+  const { proposal, store, rulesDir, dir } = await setup({ action: "dont-flag", unwantedLine: 31, baseline: true, candidate: false, rules: true });
+  const variants = parseVariants(JSON.stringify({ variants: [{ name: "a", scripts: join(dir, "scripts", "a") }] }), dir);
+  const base = { store, proposal, variants, runsPerCase: 1, outDir: join(dir, "out2"), runsDir: join(work, "runs") };
+  await assert.rejects(validateProposal(base), /give the rules repository's files \(--rules-dir\)/);
+  await assert.rejects(validateProposal({ ...base, rulesDir }), /has no rules\.json; name its commit with --rules-ref/);
+  writeFileSync(join(rulesDir, "org", "REVIEW.md"), `${ORG_MD}- Changed.\n`);
+  await assert.rejects(validateProposal({ ...base, rulesDir, rulesRef: RULES_REF }), (e: unknown) => e instanceof ValidateError && /not the one proposal 0123456789ab was drafted against/.test(e.message));
+  const other = { ...proposal, target: { repo: "example/rules", path: "repos/other/REVIEW.md" } };
+  await assert.rejects(validateProposal({ ...base, proposal: other, rulesDir, rulesRef: RULES_REF }), /is not read by example\/widget's review/);
 });

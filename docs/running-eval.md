@@ -68,6 +68,7 @@ the variants file.
 | `acpAgents` | `--acp-config` | `{"<name>": {"command": "…", "args": […], "env": {…}, "model": "…"}}` |
 | `methodDir` | | A `pi-review/` directory whose method skill and prompts are under test (default: this checkout's) |
 | `knowledge` | `--knowledge-dir`, `--guidelines` | Per repository: `dir` with `AGENTS.md`, `REVIEW.md`, `.review/`, and `guidelines` files. Other repositories keep their base tree's knowledge |
+| `rules` | `--rules-dir`, `--rules-ref` | Central rules (R-9) for every case: `{"dir": "…", "ref": "owner/name@<sha>"}`, a clone of the rules repository and the commit it holds (`ref` may be left out when the directory has a `rules.json`, which the gate's copy has, but that copy is for one repository) |
 | `maxCostUsd` | `--max-cost` | Per run |
 | `runTimeout` | `--run-timeout` | Per run, for example `20m` |
 | `unverified` | `--unverified` | `post` (default) or `summary`: where an Important finding the verifier could neither confirm nor refute goes (Q-8) |
@@ -76,7 +77,8 @@ the variants file.
 A **model change** is two variants that differ only in `models`. A
 **method change** is two variants with different `methodDir`s, for example
 the `pi-review/` of a `git worktree` of the bot at the old and the new
-commit. A **`REVIEW.md` change** is a `knowledge` directory with the edited
+commit. A **central rule change** is two variants whose `rules` differ, for
+example two checkouts of the rules repository. A **`REVIEW.md` change** is a `knowledge` directory with the edited
 file; a git ref is not an input, so check the version out into a directory
 first.
 

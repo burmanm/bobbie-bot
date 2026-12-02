@@ -202,8 +202,9 @@ As built (R-3 step 5, `src/eval/`, `src/cli/eval.ts`; how-to in
   A variant sets what the `review` flags would: the role → model map,
   thinking and OpenRouter providers, the agent directory, ACP agents, a
   method directory (`pi-review/` with the skill and prompts under test),
-  per-repository knowledge directories and guidelines, the cost cap and run
-  timeout. The first variant is the baseline unless `--baseline` names
+  per-repository knowledge directories and guidelines, a central rules
+  directory with its commit ([R-9](07-roadmap.md#r-9--central-rules), step
+  4), the cost cap and run timeout. The first variant is the baseline unless `--baseline` names
   another; every other variant is diffed against it. A knowledge *git ref*
   is not an input: give the directory.
 - *Capturing platform*: the dry-run platform, with the bot's own earlier

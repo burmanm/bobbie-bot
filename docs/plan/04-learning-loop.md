@@ -111,6 +111,11 @@ Notes:
 - Vendored shared files are never edited in place (RP D8). For level 5 the
   learn job opens an issue or PR against the source-of-truth repository, or
   proposes a repo-specific exception line in that repo's `REVIEW.md`.
+- As built (R-9 steps 5 and 6): the learn report lists *shared lessons*,
+  the same kind of comment at the threshold in two or more repositories
+  (Q-70), and names the organization's rules repository's `org/REVIEW.md`
+  as where they land ([R-9](07-roadmap.md#r-9--central-rules)). A learn
+  proposal can target a file of the rules repository and become a PR there.
 - A mechanical rule that cannot yet be a check may sit in `REVIEW.md`
   marked *(CI)* / temporary, as the pilot file already does. The learn job
   tracks these and proposes the check.
@@ -220,6 +225,17 @@ text inert. No PR when `REVIEW.md` changed since drafting, when a
 labelled PR or issue already carries the proposal's marker (open, merged
 or closed), or over the review budget ([Q-55](07-roadmap.md#open),
 [Q-56](07-roadmap.md#open)).
+
+As built (R-9 step 6): a proposal may carry a `target` in the
+organization's rules repository, `org/REVIEW.md` or
+`repos/<name>/REVIEW.md` ([R-9](07-roadmap.md#r-9--central-rules)).
+Drafting reads that file (`learn draft --rules-repo --target`, or a
+repository's central file when it has no `REVIEW.md` of its own),
+validation replays the source PRs with the rules repository's files on
+both sides and the target edited in the candidate (`learn validate
+--rules-dir`), and `learn propose --rules-repo` opens the PR on the rules
+repository, editing only the target, under the same marker and blob
+checks and that repository's own budget ([Q-71](07-roadmap.md#open)).
 
 ## L-5 — Promotion to a deterministic check
 

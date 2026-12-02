@@ -104,6 +104,7 @@ branch ([D-7](README.md#key-decisions)).
 | `AGENTS.md` (root) | repo owners | What the project is, conventions, how to verify, what counts as user-facing. Also checked for lines the PR makes stale |
 | `REVIEW.md` (root, optionally per area) | code owners | What failure looks like, focus, don't-flag, needs-human, skip paths, evidence rules, limits, summary format |
 | `.review/<family>-guidelines.md` | vendored from the source-of-truth repo | Rules shared by a family of repositories |
+| `.review/guards.yaml` (optional) | repo owners | Guards for auto-merge rules ([R-10](07-roadmap.md#r-10--auto-merge-rules)): PRs no rule may merge. Adds to the organization's guards and cannot lift them (R-9 step 2) |
 | `.review/review-bot.yaml` (optional) | repo owners | Bot settings only: role→model map, limits, skip rules, authorization label, CI wait. Can only narrow the operator's models and limits (choose among `enabledModels`, lower limits), and can never add providers, endpoints, packages or tools ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
 
 - **Per-area `REVIEW.md`:** a `REVIEW.md` in a subdirectory applies to
@@ -122,11 +123,21 @@ branch ([D-7](README.md#key-decisions)).
   guidelines instead.
 - The run record stores the base SHA the knowledge was read from, so any
   run can be reproduced.
-- **Organization rules repository (planned, [R-9](07-roadmap.md#r-9--central-rules),
+- **Organization rules repository ([R-9](07-roadmap.md#r-9--central-rules),
   [D-20](README.md#key-decisions)).** Organization-wide and per-repository
   rules kept in one repository per organization, changed only by merged
   pull requests, read at a SHA the run record stores. They add to the files
   above; the repository's own `REVIEW.md` wins on conflict.
+  As built (R-9 step 1): `org/` and `repos/<name>/` of the rules
+  repository, each with `REVIEW.md`, `<name>-guidelines.md` and
+  `guards.yaml` read and nothing else (Q-64). The reviewer gets them in a
+  "Central rules" section before the repository's own files, organization
+  first. Their skip paths and nit caps combine like area files' (Q-65). A
+  central `repos/<name>/REVIEW.md` onboards a repository; `org/REVIEW.md`
+  alone does not (Q-66). The run record has `versions.rules` (repository
+  and commit) and lists each file as `rules:<level>/<file>#sha256=…`; a run
+  that cannot name the commit is refused. On a PR to the rules repository
+  itself, `org/` and `repos/` are knowledge the PR edits (C-3).
 
 ## A-6 — Run record
 
@@ -141,7 +152,8 @@ review process's shared report envelope (`tool`, `toolVersion`, `repo`,
   started. Input to the queue-time metrics ([O-1](10-metrics.md#o-1--what-is-measured)).
 - Wall time per stage, not only per model step.
 - Versions: bot version, pi version, method-skill hash, knowledge base SHA,
-  `fingerprintVersion`, role→model mapping as configured **and** the model
+  the rules repository and commit when central rules were read
+  ([R-9](07-roadmap.md#r-9--central-rules)), `fingerprintVersion`, role→model mapping as configured **and** the model
   ID the provider actually served for each step; every pi package loaded
   from the operator configuration, with its resolved version, each role's
   active tools and any of the bot's tools a module replaced, and a hash of

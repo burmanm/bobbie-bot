@@ -111,6 +111,8 @@ jobs:
           store-dir: reports/review-bot
           out-dir: reports/review-bot-learn
           since: ${{ inputs.since }}
+          # R-9: shared lessons (L-3 level 5) name the rules repository; read nothing from it here.
+          rules-repo: ${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}
           image: ${{ vars.REVIEW_BOT_IMAGE }}
       - name: Hand the report to the publish job
         # Also after a partial run (exit 1): the repositories that were read are published.
@@ -179,6 +181,7 @@ jobs:
         env:
           NAMES: ${{ inputs.repos || vars.REVIEW_BOT_HARVEST_REPOS }}
           OWNER: ${{ github.repository_owner }}
+          RULES: ${{ vars.REVIEW_BOT_RULES_REPO }}
         run: |
           set -euo pipefail
           read -r -a names <<<"$(tr ',\n' '  ' <<<"$NAMES")"
@@ -188,16 +191,23 @@ jobs:
             [[ "$n" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=review-bot::not a repository name of this owner: $n"; exit 1; }
             repos+=("$OWNER/$n")
           done
+          # R-9: learn PRs to the rules repository need the same token there; it is not a repository learned from.
+          token_names=("${names[@]}")
+          if [[ -n "$RULES" ]]; then
+            [[ "$RULES" =~ ^[A-Za-z0-9._-]+$ ]] || { echo "::error title=review-bot::REVIEW_BOT_RULES_REPO is not a repository name of this owner: $RULES"; exit 1; }
+            token_names+=("$RULES")
+          fi
+          echo "token-names=$(IFS=,; echo "${token_names[*]}")" >>"$GITHUB_OUTPUT"
           echo "names=$(IFS=,; echo "${names[*]}")" >>"$GITHUB_OUTPUT"
           echo "repos=${repos[*]}" >>"$GITHUB_OUTPUT"
-      - name: Token for learn PRs on the reviewed repositories
+      - name: Token for learn PRs on the reviewed repositories (and the rules repository, R-9)
         id: write
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
           app-id: ${{ vars.REVIEW_BOT_LEARN_APP_ID }}
           private-key: ${{ secrets.REVIEW_BOT_LEARN_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          repositories: ${{ steps.list.outputs.names }}
+          repositories: ${{ steps.list.outputs.token-names }}
           permission-contents: write
           permission-pull-requests: write
           permission-issues: write
@@ -215,6 +225,7 @@ jobs:
           token: ${{ steps.write.outputs.token }}
           name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
           repos: ${{ steps.list.outputs.repos }}
+          rules-repo: ${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}
           store-dir: reports/review-bot
           max-open: ${{ vars.REVIEW_BOT_LEARN_MAX_OPEN }}
           image: ${{ vars.REVIEW_BOT_IMAGE }}

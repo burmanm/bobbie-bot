@@ -29,6 +29,8 @@ import {
   renderLearnIssue,
   renderLearnMarkdown,
   renderReportMarkdown,
+  type RulesLevel,
+  rulesProposalTarget,
 } from "../core/index.ts";
 import { listLabelled, proposalStats, readReviewMd, upsertReportIssue } from "../learn/learn-github.ts";
 import { DEFAULT_LEARNER_LIMITS, DEFAULT_MAX_DRAFTS, draftProposals } from "../learn/draft.ts";
@@ -59,10 +61,15 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   (default branch) and its learn PRs (L-8), read-only, with
                   GH_TOKEN (contents: read, issues: read). --out <dir>:
                   write <dir>/<owner>/<repo>/<name>/ learn.json, learn.md,
-                  report.json (Loop A) and issue.md instead of stdout
+                  report.json (Loop A) and issue.md instead of stdout.
+                  --rules-repo o/rules: the organization's rules repository
+                  (R-9), named as where shared lessons land: the same kind
+                  of comment at the threshold in two or more repositories
+                  (L-3 level 5), listed with or without it
   review-bot learn draft --store <dir> --repo o/r (--review-md <file> | --from-github)
                   (--model <provider/id> | --script <file>) [--agent-dir <dir>]
                   [--max-drafts ${DEFAULT_MAX_DRAFTS}] [--max-cost 0.5] [--name main] [--since] [--min-prs]
+                  [--rules-repo o/rules --target org|repo]
                   The optional learner role (L-4 steps 4-5): for each
                   cluster at the threshold whose action is a REVIEW.md line,
                   one model step proposes one list item to add, replace or
@@ -70,9 +77,16 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   the store (learn/proposals/<cluster id>.json). A cluster
                   with a proposal is not drafted again, unless that one was
                   refused. The model gets no tools but submit_proposal, and
-                  never decides what is merged (Q-7). No default model (P-4)
+                  never decides what is merged (Q-7). No default model (P-4).
+                  --target (R-9): edit the rules repository's org/REVIEW.md
+                  or repos/<r>/REVIEW.md instead (--review-md is then a copy
+                  of that file; --from-github reads it from --rules-repo).
+                  With --rules-repo and --from-github alone, a repository
+                  with no REVIEW.md of its own is drafted against its
+                  central repos/<r>/REVIEW.md
   review-bot learn validate --store <dir> --repo o/r --proposal <id>
-                  --knowledge-dir <dir> --variants <file> --out <dir> [--runs 3]
+                  (--knowledge-dir <dir> | --rules-dir <dir> [--rules-ref o/rules@sha])
+                  --variants <file> --out <dir> [--runs 3]
                   [--runs-dir <dir>] [--modcache <dir>] [--repo-dir o/r=<dir>] [--name main]
                   Validation by replay (L-4 step 6): the proposal's source
                   PRs replayed as in eval, with --knowledge-dir's REVIEW.md
@@ -83,9 +97,11 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   fixed one is lost, or the missed issue is found in most
                   runs; fail or inconclusive otherwise. The verdict goes
                   into the proposal; corpus, eval report and verdict into
-                  --out. Reads PRs with gh, like eval
+                  --out. Reads PRs with gh, like eval. A proposal for the
+                  rules repository (R-9) takes --rules-dir, a clone of it at
+                  the commit drafted against, instead of --knowledge-dir
   review-bot learn propose --store <dir> [--repo o/r]... [--name main] [--max-open ${DEFAULT_MAX_OPEN}]
-                  [--server-url https://github.com]
+                  [--server-url https://github.com] [--rules-repo o/rules]
                   L-4 step 7: each proposal validated by a replay with a
                   real model becomes a PR from agent/review-learn/<id> to
                   the default branch, labelled agent/review-learn, with the
@@ -169,6 +185,7 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
         "review-md": { type: "string", multiple: true },
         "prune-days": { type: "string" },
         "from-github": { type: "boolean" },
+        "rules-repo": { type: "string" },
         out: { type: "string" },
       },
       strict: true,
@@ -187,6 +204,7 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
   if (a.since !== undefined && (!SINCE_RE.test(a.since) || Number.isNaN(Date.parse(a.since)))) problems.push("--since must be a date, e.g. 2026-11-02, or an ISO time in UTC");
   const minPrs = a["min-prs"] === undefined ? LEARN_MIN_PRS : /^[1-9][0-9]{0,3}$/.test(a["min-prs"]) ? Number(a["min-prs"]) : NaN;
   if (Number.isNaN(minPrs)) problems.push("--min-prs must be a whole number from 1");
+  if (a["rules-repo"] !== undefined && !REPO_RE.test(a["rules-repo"])) problems.push(`--rules-repo must be owner/name: ${JSON.stringify(a["rules-repo"])}`);
   if (format !== "md" && format !== "json") problems.push(`--format must be md or json: ${JSON.stringify(format)}`);
   const pruneDays = a["prune-days"] === undefined ? undefined : /^[1-9][0-9]{0,4}$/.test(a["prune-days"]) ? Number(a["prune-days"]) : NaN;
   if (pruneDays !== undefined && Number.isNaN(pruneDays)) problems.push("--prune-days must be a whole number of days from 1");
@@ -252,9 +270,17 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
     return 1;
   }
   const since = a.since !== undefined ? { since: a.since } : {};
-  const report = buildLearnReport({ name, toolVersion: BOT_VERSION, minPrs, ...since, ...(pruneDays !== undefined ? { pruneDays } : {}), repos });
+  const report = buildLearnReport({
+    name,
+    toolVersion: BOT_VERSION,
+    minPrs,
+    ...since,
+    ...(pruneDays !== undefined ? { pruneDays } : {}),
+    ...(a["rules-repo"] !== undefined ? { rulesRepo: a["rules-repo"] } : {}),
+    repos,
+  });
   const above = report.repos.reduce((n, r) => n + r.clusters.filter((c) => c.meetsThreshold).length + r.missed.filter((m) => m.meetsThreshold).length, 0);
-  io.stderr(`learn ai-review/${name}: ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}, ${above} cluster(s) at the threshold\n`);
+  io.stderr(`learn ai-review/${name}: ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}, ${above} cluster(s) at the threshold, ${report.shared?.length ?? 0} shared lesson(s)\n`);
 
   if (a.out === undefined) {
     io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnMarkdown(report, { serverUrl }));
@@ -374,6 +400,8 @@ async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<n
         "agent-dir": { type: "string" },
         "max-drafts": { type: "string" },
         "max-cost": { type: "string" },
+        "rules-repo": { type: "string" },
+        target: { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -389,6 +417,9 @@ async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<n
   if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
   if ((a["review-md"] === undefined) === (a["from-github"] !== true)) problems.push("give one of --review-md and --from-github");
   if ((a.model === undefined) === (a.script === undefined)) problems.push("give one of --model and --script (P-4: no default model)");
+  if (a.target !== undefined && a.target !== "org" && a.target !== "repo") problems.push("--target must be org or repo");
+  if (a.target !== undefined && a["rules-repo"] === undefined) problems.push("--target needs --rules-repo (R-9)");
+  if (a["rules-repo"] !== undefined && !REPO_RE.test(a["rules-repo"])) problems.push("--rules-repo must be owner/name");
   if (a.since !== undefined && (!SINCE_RE.test(a.since) || Number.isNaN(Date.parse(a.since)))) problems.push("--since must be a date, e.g. 2026-11-02, or an ISO time in UTC");
   const minPrs = a["min-prs"] === undefined ? LEARN_MIN_PRS : /^[1-9][0-9]{0,3}$/.test(a["min-prs"]) ? Number(a["min-prs"]) : NaN;
   if (Number.isNaN(minPrs)) problems.push("--min-prs must be a whole number from 1");
@@ -410,16 +441,27 @@ async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<n
   }
   const repo = a.repo!;
   const store = new DirectoryStore(a.store!, name);
+  let target = a.target === undefined ? undefined : rulesProposalTarget(a["rules-repo"]!, a.target as RulesLevel, repo);
 
-  // REVIEW.md: a file, or the default branch's through a read-only client.
+  // REVIEW.md (or the target in the rules repository, R-9): a file, or the default branch's through a read-only client.
   let reviewMd: { text: string; commit?: string };
   try {
     if (a["review-md"] !== undefined) {
       reviewMd = { text: readFileSync(a["review-md"], "utf8") };
     } else {
       const client = gitHubClientFromEnv(env, { ...(deps.fetch ? { fetch: deps.fetch } : {}), log: (l) => io.stderr(`${l}\n`), readOnly: true });
-      const at = await readReviewMd(client, repo);
-      if (at.text === undefined) throw new Error(`${repo} has no REVIEW.md on ${at.branch}: nothing to edit`);
+      let at = await readReviewMd(client, target?.repo ?? repo, target?.path);
+      if (at.text === undefined && target === undefined && a["rules-repo"] !== undefined) {
+        // R-9: a repository whose REVIEW.md is kept centrally gets its proposals there.
+        const central = rulesProposalTarget(a["rules-repo"], "repo", repo);
+        const c = await readReviewMd(client, central.repo, central.path);
+        if (c.text !== undefined) {
+          io.stderr(`learn draft: ${repo} has no REVIEW.md of its own; drafting against ${central.repo}:${central.path}\n`);
+          target = central;
+          at = c;
+        }
+      }
+      if (at.text === undefined) throw new Error(`${target?.repo ?? repo} has no ${target?.path ?? "REVIEW.md"} on ${at.branch}: nothing to edit`);
       reviewMd = { text: at.text, commit: at.commit };
     }
   } catch (e) {
@@ -462,6 +504,7 @@ async function runLearnDraft(argv: string[], io: Io, deps: LearnDeps): Promise<n
     report,
     repo,
     reviewMd,
+    ...(target === undefined ? {} : { target }),
     agentStep,
     model: model!,
     modelSpec: a.model ?? "scripted/learner",
@@ -490,6 +533,8 @@ async function runLearnValidate(argv: string[], io: Io, deps: LearnDeps): Promis
         name: { type: "string" },
         proposal: { type: "string" },
         "knowledge-dir": { type: "string" },
+        "rules-dir": { type: "string" },
+        "rules-ref": { type: "string" },
         variants: { type: "string" },
         out: { type: "string" },
         runs: { type: "string" },
@@ -506,7 +551,8 @@ async function runLearnValidate(argv: string[], io: Io, deps: LearnDeps): Promis
   }
   const name = a.name ?? "main";
   const problems: string[] = [];
-  for (const k of ["store", "knowledge-dir", "variants", "out"] as const) if (a[k] === undefined || a[k] === "") problems.push(`--${k} is required`);
+  for (const k of ["store", "variants", "out"] as const) if (a[k] === undefined || a[k] === "") problems.push(`--${k} is required`);
+  if ((a["knowledge-dir"] ?? "") === "" && (a["rules-dir"] ?? "") === "") problems.push("--knowledge-dir is required (--rules-dir for a proposal to the rules repository)");
   if (a.repo === undefined || !REPO_RE.test(a.repo)) problems.push("--repo owner/name is required");
   if (a.proposal === undefined || !/^[0-9a-f]{12}$/.test(a.proposal)) problems.push("--proposal must be a proposal id (12 hex digits)");
   if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
@@ -532,7 +578,9 @@ async function runLearnValidate(argv: string[], io: Io, deps: LearnDeps): Promis
     const r = await validateProposal({
       store,
       proposal,
-      knowledgeDir: resolve(a["knowledge-dir"]!),
+      ...(a["knowledge-dir"] === undefined ? {} : { knowledgeDir: resolve(a["knowledge-dir"]) }),
+      ...(a["rules-dir"] === undefined ? {} : { rulesDir: resolve(a["rules-dir"]) }),
+      ...(a["rules-ref"] === undefined ? {} : { rulesRef: a["rules-ref"] }),
       variants,
       runsPerCase: runs,
       outDir: resolve(a.out!),
@@ -561,7 +609,14 @@ async function runLearnPropose(argv: string[], io: Io, deps: LearnDeps): Promise
   try {
     a = parseArgs({
       args: argv,
-      options: { store: { type: "string" }, repo: { type: "string", multiple: true }, name: { type: "string" }, "max-open": { type: "string" }, "server-url": { type: "string" } },
+      options: {
+        store: { type: "string" },
+        repo: { type: "string", multiple: true },
+        name: { type: "string" },
+        "max-open": { type: "string" },
+        "server-url": { type: "string" },
+        "rules-repo": { type: "string" },
+      },
       strict: true,
       allowPositionals: false,
     }).values;
@@ -576,6 +631,7 @@ async function runLearnPropose(argv: string[], io: Io, deps: LearnDeps): Promise
   if (!BOT_NAME_RE.test(name) || /^\.+$/.test(name)) problems.push(`invalid --name: ${JSON.stringify(name)}`);
   const maxOpen = a["max-open"] === undefined ? DEFAULT_MAX_OPEN : /^[0-9]{1,2}$/.test(a["max-open"]) ? Number(a["max-open"]) : NaN;
   if (Number.isNaN(maxOpen)) problems.push("--max-open must be a whole number (L-8: 1 or 2)");
+  if (a["rules-repo"] !== undefined && !REPO_RE.test(a["rules-repo"])) problems.push("--rules-repo must be owner/name");
   let serverUrl = "https://github.com";
   try {
     serverUrl = checkServerUrl(a["server-url"] ?? env.GITHUB_SERVER_URL ?? serverUrl);
@@ -599,7 +655,16 @@ async function runLearnPropose(argv: string[], io: Io, deps: LearnDeps): Promise
   let failed = false;
   for (const repo of a.repo !== undefined ? [...new Set(a.repo)] : await store.listRepos()) {
     try {
-      const r = await proposeForRepo({ client, store, repo, name, maxOpen, serverUrl, log: (l) => io.stderr(`${l}\n`) });
+      const r = await proposeForRepo({
+        client,
+        store,
+        repo,
+        name,
+        maxOpen,
+        serverUrl,
+        ...(a["rules-repo"] === undefined ? {} : { rulesRepo: a["rules-repo"] }),
+        log: (l) => io.stderr(`${l}\n`),
+      });
       if (r.errors.length > 0) failed = true;
       io.stderr(`learn propose ${repo}: ${r.opened.length} opened, ${r.waiting.length} waiting for the review budget, ${r.skipped.length} skipped\n`);
       results.push(r);

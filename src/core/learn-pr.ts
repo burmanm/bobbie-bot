@@ -10,7 +10,7 @@
  * only live links are built from checked parts.
  */
 import { ACTION_TEXT, capMarkdown, MAX_ISSUE_BODY, threadLink } from "./learn.ts";
-import type { LearnProposal } from "./learn-proposal.ts";
+import { type LearnProposal, proposalFile } from "./learn-proposal.ts";
 import type { CheckProposal } from "./check-proposal.ts";
 import { codeSpan, safeText } from "./markdown.ts";
 import { markdownTable, untrustedCell } from "./report.ts";
@@ -49,7 +49,7 @@ const OP_TEXT = { add: "add a line to", replace: "change a line in", delete: "re
 export function proposalTitle(p: LearnProposal): string {
   const e = p.edit!;
   const section = e.section.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
-  return `REVIEW.md: ${OP_TEXT[e.op]} “${section}” (learn ${p.id})`;
+  return `${proposalFile(p)}: ${OP_TEXT[e.op]} “${section}” (learn ${p.id})`;
 }
 
 export interface ProposalPrOptions {
@@ -63,11 +63,21 @@ export function renderProposalPr(p: LearnProposal, o: ProposalPrOptions): { titl
   const e = p.edit;
   const v = p.validation;
   const out: string[] = [proposalMarker(p.id, p.name), ""];
+  const file = proposalFile(p);
   out.push(
-    `The review-bot learn job proposes this change to \`REVIEW.md\` (L-4). It comes from a cluster of review outcomes and was checked by replaying the PRs it came from. ` +
+    `The review-bot learn job proposes this change to ${codeSpan(file)} (L-4). It comes from a cluster of review outcomes and was checked by replaying the PRs it came from. ` +
       "A code owner decides; nothing learned takes effect until it is merged (Q-7, D-7).",
     "",
   );
+  if (p.target !== undefined) {
+    out.push(
+      `This is the organization's rules repository (R-9). The lesson was learned on ${untrustedCell(p.repo)}; ` +
+        (p.target.path === "org/REVIEW.md"
+          ? "`org/REVIEW.md` applies to every repository of the organization, so check that it holds beyond that one (L-3 level 5)."
+          : `${codeSpan(file)} applies to that repository only.`),
+      "",
+    );
+  }
   out.push("## The edit", "");
   out.push(`In section ${codeSpan(e.section)}:`, "");
   if (e.line !== undefined) out.push(`- ${e.op === "delete" ? "Remove" : "Old"}: ${codeSpan(e.line)}`);
@@ -96,7 +106,7 @@ export function renderProposalPr(p: LearnProposal, o: ProposalPrOptions): { titl
   out.push("## Validation by replay (L-4 step 6)", "");
   out.push(
     `Verdict: **${v.verdict}**, ${v.runsPerCase} run(s) per PR and variant, on ${v.at.slice(0, 10)}; models ${v.servedModels.length === 0 ? "–" : v.servedModels.map(untrustedCell).join(", ")}; ` +
-      `${v.costUsd.toFixed(3)} USD. \`baseline\` is the current \`REVIEW.md\`, \`candidate\` this edit. Counts are runs that produced the finding.`,
+      `${v.costUsd.toFixed(3)} USD. \`baseline\` is the current ${codeSpan(file)}, \`candidate\` this edit. Counts are runs that produced the finding.`,
     "",
   );
   const rows = v.cases.flatMap((vc) => [

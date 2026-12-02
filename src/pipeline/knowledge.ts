@@ -14,12 +14,27 @@
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { candidateAreaDirs } from "../core/index.ts";
+import { Value } from "typebox/value";
+import {
+  candidateAreaDirs,
+  isGuidelinesName,
+  parseRulesRef,
+  RULES_GUARDS,
+  RULES_LEVELS,
+  RULES_REVIEW_MD,
+  RULES_SOURCE_FILE,
+  rulesDisplayPath,
+  rulesLevelDir,
+  type RulesLevel,
+  RulesSource,
+} from "../core/index.ts";
 
 export interface KnowledgeFile {
   /** Display path: repository-relative for the base tree, otherwise the file name. */
   path: string;
-  source: "base" | "override";
+  source: "base" | "override" | "rules";
+  /** For a rules file (R-9): its level. */
+  level?: RulesLevel;
   /** Absolute path for an override, else undefined. */
   origin?: string;
   text: string;
@@ -32,10 +47,38 @@ export interface Knowledge {
   guidelines: KnowledgeFile[];
   /** `.review/review-bot.yaml` text, when present. */
   botConfig?: KnowledgeFile;
+  /** `.review/guards.yaml`, the repository's own guards (R-9, R-10), when present. */
+  guards?: KnowledgeFile;
   /** Per-area `REVIEW.md` files, path order (A-5). Filled by `loadAreaReviews`. */
   areas: KnowledgeFile[];
   /** The tree the root `REVIEW.md` came from; area files come from the same one. */
-  tree?: { root: string; source: KnowledgeFile["source"] };
+  tree?: { root: string; source: "base" | "override" };
+  /** Central rules (R-9), when the run was given a rules directory. */
+  rules?: Rules;
+}
+
+/** Central rules (R-9, D-20) as read for one run. */
+export interface Rules {
+  /** The rules repository and the commit the files were read at (P-5). */
+  repo: string;
+  sha: string;
+  /** `REVIEW.md` of each level that has one, organization first. */
+  reviews: KnowledgeFile[];
+  /** `<name>-guidelines.md` files, organization first, then by name. */
+  guidelines: KnowledgeFile[];
+  /** `guards.yaml` of each level that has one (R-10 evaluates them). */
+  guards: KnowledgeFile[];
+}
+
+export interface RulesInput {
+  /** A directory holding `org/` and `repos/<name>/`, a clone of the rules repository or the gate's copy. */
+  dir: string;
+  /** `owner/name@<sha>`; needed when the directory has no `rules.json`, and must agree with it otherwise. */
+  ref?: string;
+}
+
+export class RulesError extends Error {
+  override name = "RulesError";
 }
 
 export interface KnowledgeOverride {
@@ -75,7 +118,7 @@ function guidelineNames(root: string): string[] {
     .map((n) => `.review/${n}`);
 }
 
-function fromTree(root: string, source: KnowledgeFile["source"]): Knowledge {
+function fromTree(root: string, source: "base" | "override"): Knowledge {
   const k: Knowledge = { guidelines: [], areas: [], tree: { root, source } };
   const read = (rel: string) => readInside(root, rel);
   const origin = (rel: string) => (source === "override" ? resolve(root, rel) : undefined);
@@ -89,6 +132,8 @@ function fromTree(root: string, source: KnowledgeFile["source"]): Knowledge {
   }
   const yaml = read(".review/review-bot.yaml");
   if (yaml !== undefined) k.botConfig = file(".review/review-bot.yaml", source, yaml, origin(".review/review-bot.yaml"));
+  const guards = read(".review/guards.yaml");
+  if (guards !== undefined) k.guards = file(".review/guards.yaml", source, guards, origin(".review/guards.yaml"));
   return k;
 }
 
@@ -97,8 +142,9 @@ export function loadKnowledge(baseTree: string, override: KnowledgeOverride = {}
   if (override.dir === undefined && (override.guidelines ?? []).length === 0) return base;
 
   const k: Knowledge = override.dir === undefined ? base : fromTree(override.dir, "override");
-  // Bot settings stay the base branch's unless the override directory has its own.
+  // Bot settings and guards stay the base branch's unless the override directory has its own.
   if (k.botConfig === undefined && base.botConfig !== undefined) k.botConfig = base.botConfig;
+  if (k.guards === undefined && base.guards !== undefined) k.guards = base.guards;
   for (const g of override.guidelines ?? []) {
     const abs = resolve(g);
     const st = statSync(abs);
@@ -106,6 +152,72 @@ export function loadKnowledge(baseTree: string, override: KnowledgeOverride = {}
     k.guidelines.push(file(abs.split("/").pop()!, "override", readFileSync(abs, "utf8"), abs));
   }
   return k;
+}
+
+/**
+ * Read the central rules for `reviewedRepo` (R-9): `org/` and
+ * `repos/<name>/`, only the files `isRulesFileName` allows, each read
+ * inside the directory (no symlink out of it). The commit comes from
+ * `rules.json` (the gate's fetch) or `input.ref`; with neither the run
+ * cannot name it, and is refused. `rules.json` must have been written for
+ * this repository.
+ */
+export function loadRules(input: RulesInput, reviewedRepo: string): Rules {
+  const dir = resolve(input.dir);
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new RulesError(`rules directory ${input.dir} does not exist`);
+  let repo: string;
+  let sha: string;
+  const sourceText = readInside(dir, RULES_SOURCE_FILE);
+  if (sourceText !== undefined) {
+    let source: unknown;
+    try {
+      source = JSON.parse(sourceText);
+    } catch {
+      throw new RulesError(`${RULES_SOURCE_FILE} in the rules directory is not JSON`);
+    }
+    if (!Value.Check(RulesSource, source)) throw new RulesError(`${RULES_SOURCE_FILE} in the rules directory is invalid`);
+    if (source.for !== reviewedRepo) throw new RulesError(`the rules were fetched for ${source.for}, not ${reviewedRepo}`);
+    ({ repo, sha } = source);
+    if (input.ref !== undefined) {
+      const r = parseRulesRef(input.ref);
+      if (r.repo !== repo || r.sha !== sha) throw new RulesError(`--rules-ref ${input.ref} disagrees with ${RULES_SOURCE_FILE} (${repo}@${sha})`);
+    }
+  } else {
+    if (input.ref === undefined) throw new RulesError(`the rules directory has no ${RULES_SOURCE_FILE}; name its commit with --rules-ref owner/name@<sha>, so the run record can (P-5)`);
+    try {
+      ({ repo, sha } = parseRulesRef(input.ref));
+    } catch (e) {
+      throw new RulesError((e as Error).message);
+    }
+  }
+  const rules: Rules = { repo, sha, reviews: [], guidelines: [], guards: [] };
+  for (const level of RULES_LEVELS) {
+    const levelDir = rulesLevelDir(level, reviewedRepo);
+    const at = (name: string): KnowledgeFile | undefined => {
+      const text = readInside(dir, `${levelDir}/${name}`);
+      if (text === undefined) return undefined;
+      const f = file(rulesDisplayPath(levelDir, name), "rules", text, join(dir, levelDir, name));
+      f.level = level;
+      return f;
+    };
+    const review = at(RULES_REVIEW_MD);
+    if (review !== undefined) rules.reviews.push(review);
+    const guards = at(RULES_GUARDS);
+    if (guards !== undefined) rules.guards.push(guards);
+    const abs = join(dir, levelDir);
+    if (existsSync(abs) && statSync(abs).isDirectory()) {
+      for (const name of readdirSync(abs).filter(isGuidelinesName).sort()) {
+        const g = at(name);
+        if (g !== undefined) rules.guidelines.push(g);
+      }
+    }
+  }
+  return rules;
+}
+
+/** Whether the repository has a `REVIEW.md` of its own or a central one for it (A-5, R-9; Q-66). */
+export function isOnboarded(k: Knowledge): boolean {
+  return k.review !== undefined || (k.rules?.reviews.some((f) => f.level === "repo") ?? false);
 }
 
 /** At most this many area files are loaded; more is a sign of a misconfigured repository. */
@@ -131,8 +243,11 @@ export function loadAreaReviews(k: Knowledge, paths: readonly string[]): Knowled
 
 /** The files the run loaded, for the run record (A-6). */
 export function knowledgeFileList(k: Knowledge): string[] {
-  const all = [k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig].filter((f): f is KnowledgeFile => f !== undefined);
-  return all.map((f) => (f.source === "base" ? `base:${f.path}` : `override:${f.origin}#sha256=${f.sha256.slice(0, 12)}`));
+  const rules = k.rules === undefined ? [] : [...k.rules.reviews, ...k.rules.guidelines, ...k.rules.guards];
+  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig, k.guards].filter((f): f is KnowledgeFile => f !== undefined);
+  return all.map((f) =>
+    f.source === "base" ? `base:${f.path}` : f.source === "rules" ? `${f.path}#sha256=${f.sha256.slice(0, 12)}` : `override:${f.origin}#sha256=${f.sha256.slice(0, 12)}`,
+  );
 }
 
 /** Knowledge paths a PR edit would have changed; a PR cannot reconfigure the bot (C-3). */

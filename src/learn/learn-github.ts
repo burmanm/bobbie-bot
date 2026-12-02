@@ -55,9 +55,14 @@ interface ContentJson {
   content?: string;
 }
 
-/** The default branch's root `REVIEW.md` at its current head. */
-export async function readReviewMd(client: GitHubClient, repo: string): Promise<ReviewMdAt> {
+/**
+ * The default branch's root `REVIEW.md` at its current head, or another
+ * `REVIEW.md` named by `path` (a rules repository's `org/REVIEW.md` or
+ * `repos/<name>/REVIEW.md`, R-9).
+ */
+export async function readReviewMd(client: GitHubClient, repo: string, path = "REVIEW.md"): Promise<ReviewMdAt> {
   checkRepo(repo);
+  if (!/^((org|repos\/(?!\.\.?\/)[A-Za-z0-9._-]+)\/)?REVIEW\.md$/.test(path)) throw new Error(`not a REVIEW.md path: ${JSON.stringify(path)}`);
   const info = await client.request<RepoJson>("GET", `repos/${repo}`);
   const branch = info.data?.default_branch;
   if (typeof branch !== "string" || branch === "") throw new Error(`${repo}: no default branch`);
@@ -66,14 +71,14 @@ export async function readReviewMd(client: GitHubClient, repo: string): Promise<
   if (typeof commit !== "string" || !/^[0-9a-f]{40}$/.test(commit)) throw new Error(`${repo}: cannot read the head of ${branch}`);
   let file: ContentJson | undefined;
   try {
-    file = (await client.request<ContentJson>("GET", `repos/${repo}/contents/REVIEW.md?ref=${commit}`)).data;
+    file = (await client.request<ContentJson>("GET", `repos/${repo}/contents/${path}?ref=${commit}`)).data;
   } catch (e) {
     if (e instanceof GitHubApiError && e.status === 404) return { branch, commit };
     throw e;
   }
   if (file?.type !== "file" || typeof file.sha !== "string") return { branch, commit };
-  if ((file.size ?? 0) > MAX_REVIEW_MD_BYTES) throw new Error(`${repo}: REVIEW.md is larger than ${MAX_REVIEW_MD_BYTES} bytes`);
-  if (file.encoding !== "base64" || typeof file.content !== "string") throw new Error(`${repo}: REVIEW.md came without its content`);
+  if ((file.size ?? 0) > MAX_REVIEW_MD_BYTES) throw new Error(`${repo}: ${path} is larger than ${MAX_REVIEW_MD_BYTES} bytes`);
+  if (file.encoding !== "base64" || typeof file.content !== "string") throw new Error(`${repo}: ${path} came without its content`);
   return { branch, commit, text: Buffer.from(file.content, "base64").toString("utf8"), blobSha: file.sha };
 }
 
