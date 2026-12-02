@@ -255,7 +255,7 @@ run without the commit is refused. The gate's copy in CI carries a
 node src/cli/main.ts review --dry-run --pr example/widget#12 --rules-dir ~/src/example-rules --rules-ref "example/rules@$(git -C ~/src/example-rules rev-parse HEAD)" --model reviewer="$REVIEWER_MODEL" --model verifier="$VERIFIER_MODEL"
 ```
 
-- Only `REVIEW.md`, `<name>-guidelines.md` and `guards.yaml` directly in
+- Only `REVIEW.md`, `<name>-guidelines.md`, `guards.yaml` and `automerge.yaml` directly in
   `org/` and `repos/<name>/` are read; `<name>` is the reviewed
   repository's name without the owner.
 - The reviewer gets them before the repository's own files: organization,

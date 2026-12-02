@@ -67,6 +67,7 @@ export const REVIEW_OPTIONS = {
     guidelines: { type: "string", multiple: true },
     "rules-dir": { type: "string" },
     "rules-ref": { type: "string" },
+    "agent-dir-path": { type: "string" },
     model: { type: "string", multiple: true },
     thinking: { type: "string", multiple: true },
     providers: { type: "string", multiple: true },
@@ -134,6 +135,9 @@ Knowledge (default: AGENTS.md, REVIEW.md, .review/*-guidelines.md from the base 
   --rules-ref <o/r@sha>    The rules repository and commit the directory
                            holds, for the run record; needed when it has no
                            rules.json (the gate's copy has one)
+  --agent-dir-path <path>  Where the agent directory sits in the reviewed
+                           repository: a PR changing it is never eligible
+                           for auto-merge (R-10)
 
 Configuration (F-7): the agent directory's settings.json, then the flags
 below, then .review/review-bot.yaml on the base branch, which can only
@@ -463,6 +467,10 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
     }
     applyTimeoutFlags(inputs, args["run-timeout"], args["max-run-timeout"], args["step-timeout"], args["idle-timeout"]);
     const waiting = args.waiting === undefined || args.waiting.trim() === "" ? undefined : parseWaiting(args.waiting);
+    const agentDirPath = args["agent-dir-path"];
+    if (agentDirPath !== undefined && !(agentDirPath.length <= 400 && agentDirPath.split("/").every((x) => /^(?!\.\.?$)[A-Za-z0-9._-]+$/.test(x)))) {
+      throw new UsageError(`--agent-dir-path must be a relative directory in the repository: ${JSON.stringify(agentDirPath)}`);
+    }
 
     const modcache = args["no-modcache"]
       ? undefined
@@ -510,6 +518,7 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
         : { agent: { dir: agentDir, settings, models: () => createModelRuntime({ ...extraProviders, agentDir }) } }),
       ...(args.name === undefined ? {} : { name: args.name }),
       knowledgeOverride,
+      ...(args["agent-dir-path"] === undefined ? {} : { autoMerge: { agentDirPath: args["agent-dir-path"] } }),
       ...(args["rules-dir"] === undefined ? {} : { rules: { dir: resolve(args["rules-dir"]), ...(args["rules-ref"] === undefined ? {} : { ref: args["rules-ref"] }) } }),
       ...(modcache === undefined ? {} : { modcache }),
       runsDir: runsDir(args),

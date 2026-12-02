@@ -36,6 +36,12 @@
  *   written by the author, so this is an estimate. *Back to author*: human
  *   reviews requesting changes after the human-approval request.
  *
+ * - **Auto-merge shadow** (R-10, Q-77): the first run whose verdict was
+ *   eligible is when a rule would have merged the PR. After it: reviews by
+ *   people other than the author requesting changes, review threads people
+ *   opened, new heads pushed, and a revert. *Clean*: none of the first two
+ *   and no revert.
+ *
  * Not per person (O-4): logins are used to tell people from bots and the
  * author from reviewers, and are not stored.
  */
@@ -99,6 +105,34 @@ export const PrMetrics = Type.Object(
         ),
       ),
     }),
+    /**
+     * R-10 shadow outcome: when a run's verdict said a rule would have merged
+     * the PR, what followed (Q-77). Absent when no run recorded a verdict.
+     */
+    autoMerge: Type.Optional(
+      Type.Object(
+        {
+          /** Runs with a verdict, and of those, eligible. */
+          verdicts: Count,
+          eligible: Count,
+          wouldHaveMerged: Type.Boolean(),
+          /** The first eligible verdict: when, for which head, under which rule. */
+          first: Type.Optional(
+            Type.Object(
+              { at: Time, headSha: Type.String(), rule: Type.String(), level: Type.String(), mode: Type.String() },
+              { additionalProperties: false },
+            ),
+          ),
+          /** After it: people's reviews requesting changes, people's new review threads, new heads pushed, a revert. */
+          followed: Type.Optional(
+            Type.Object({ changesRequested: Count, peopleThreads: Count, pushes: Count, reverted: Type.Boolean() }, { additionalProperties: false }),
+          ),
+          /** Would have merged, and no change request, no person's thread and no revert followed. */
+          clean: Type.Optional(Type.Boolean()),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     timings: Type.Object(
       {
         readyAt: Type.Optional(Time),
@@ -132,7 +166,9 @@ export type TimelineEvent =
   | { kind: "review"; at: string; id: string; author: ThreadAuthor; state: string }
   /** A commit added to the PR, at its committer date. */
   | { kind: "commit"; at: string; sha: string }
-  | { kind: "force-push"; at: string; sha?: string };
+  | { kind: "force-push"; at: string; sha?: string }
+  /** R-10: a merged PR of the same repository reverted this one (GitHub's revert: `Reverts <repo>#<n>`). */
+  | { kind: "reverted"; at: string; by: number };
 
 export interface PullTimeline {
   author: string;
@@ -318,6 +354,31 @@ export function prMetrics(i: PrMetricsInput): PrMetrics {
   set("timeToFirstHumanReviewMs", activeMs(humanRequest?.at, afterRequest[0]?.at, drafts));
   set("totalMs", activeMs(readyAt, endedAt, drafts));
 
+  // R-10 shadow outcome (Q-77): the first eligible verdict, and what followed it.
+  let autoMerge: PrMetrics["autoMerge"];
+  const withVerdict = records
+    .filter((r) => r.run.autoMerge !== undefined)
+    .sort((a, b) => ms(a.run.finishedAt ?? a.run.startedAt) - ms(b.run.finishedAt ?? b.run.startedAt));
+  if (withVerdict.length > 0) {
+    const eligible = withVerdict.filter((r) => r.run.autoMerge!.eligible);
+    autoMerge = { verdicts: withVerdict.length, eligible: eligible.length, wouldHaveMerged: eligible.length > 0 };
+    const first = eligible[0];
+    if (first !== undefined) {
+      const at = first.run.finishedAt ?? first.run.startedAt;
+      const t = ms(at);
+      const v = first.run.autoMerge!;
+      const followed = {
+        changesRequested: events.filter((e) => e.kind === "review" && isPerson(e.author) && e.author.login !== tl.author && e.state === "CHANGES_REQUESTED" && ms(e.at) > t).length,
+        peopleThreads: i.threads.filter((x) => x.comments[0] !== undefined && isPerson(x.comments[0].author) && ms(x.comments[0].createdAt) > t).length,
+        pushes: new Set(pushTimes(t, first.run.headSha)).size,
+        reverted: events.some((e) => e.kind === "reverted" && ms(e.at) > t),
+      };
+      autoMerge.first = { at, headSha: first.run.headSha, rule: v.rule?.id ?? "", level: v.rule?.level ?? "", mode: v.rule?.mode ?? "shadow" };
+      autoMerge.followed = followed;
+      autoMerge.clean = followed.changesRequested === 0 && followed.peopleThreads === 0 && !followed.reverted;
+    }
+  }
+
   return {
     tool: RUN_RECORD_TOOL,
     toolVersion: i.toolVersion,
@@ -345,6 +406,7 @@ export function prMetrics(i: PrMetricsInput): PrMetrics {
     open: i.outcomes.filter((f) => f.outcome === undefined).length,
     humanThreads,
     missed,
+    ...(autoMerge === undefined ? {} : { autoMerge }),
     timings,
   };
 }

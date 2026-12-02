@@ -543,6 +543,10 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   [10-metrics.md](plan/10-metrics.md#aggregates) ("As built").
 - The same store gives the same output, byte for byte, so the report can
   be committed next to the store and diffed.
+- With auto-merge rules in shadow ([below](#auto-merge-rules-shadow)), an
+  "Auto-merge rules, shadow" table per repository: for each rule, the
+  ended PRs it would have merged, how many were clean (no change request,
+  no person's thread, no revert after the verdict) and which were not.
 - Everything taken from the store (model ids, hashes, paths of missed
   findings, which come from PR threads) is shown as inert code, so the
   Markdown is safe to post in an issue (H-51). The learn job will post it
@@ -908,9 +912,11 @@ organization, changed only through merged pull requests, holding
 org/REVIEW.md                 every repository of the organization
 org/<name>-guidelines.md
 org/guards.yaml               guards for auto-merge rules (R-10)
+org/automerge.yaml            auto-merge rules (R-10)
 repos/<name>/REVIEW.md        one repository, <name> without the owner
 repos/<name>/<name>-guidelines.md
 repos/<name>/guards.yaml
+repos/<name>/automerge.yaml
 ```
 
 Nothing else is read. The reviewer gets the organization's files first,
@@ -942,6 +948,65 @@ rules repository itself. It hands them to the review job as the
 the repository and commit in the run record (`versions.rules`). Locally:
 `--rules-dir` and `--rules-ref`
 ([running-dry-run.md](running-dry-run.md#central-rules)).
+
+## Auto-merge rules (shadow)
+
+R-10: a rule names a class of PR that could be merged without a person
+when the review allows it. The bot never approves or merges; it computes
+an *eligibility verdict* for each head and records it in the run record
+(`run.autoMerge`). Every rule starts in shadow: the verdict is recorded
+and nothing on the PR changes, so the harvest can show what the rule
+would have merged and what happened to those PRs.
+
+Rules live in `.review/automerge.yaml` on the base branch, or in the
+[rules repository](#central-rules) (`org/automerge.yaml`,
+`repos/<name>/automerge.yaml`); every level's rules apply:
+
+```yaml
+rules:
+  - id: docs
+    paths: ["docs/**", "*.md"]   # every changed file must match
+    maxFiles: 10
+    maxChangedLines: 200
+  - id: dependabot-go
+    dependencyBump: true         # only dependency files change
+    authors: ["dependabot[bot]"]
+    outsideContributors: true
+```
+
+- A rule needs `paths` or `dependencyBump`. Optional: `maxFiles`,
+  `maxChangedLines`, `authors`, `labels` (all required),
+  `outsideContributors`, `mode` (`shadow`, the default, or `act`).
+- Whatever the rules say, a PR is not eligible when: it changes
+  `.github/`, `.review/`, `.pi/`, any `REVIEW.md`, `AGENTS.md`,
+  `CLAUDE.md` or `CODEOWNERS`, or the agent directory; a
+  [guard](#central-rules) at any level matches; the check did not complete
+  as `success`; an Important finding or a `Needs human:` note was
+  published; a thread is still open; or the gate did not see required CI
+  pass (so it needs [waiting for CI](#waiting-for-ci)).
+- More never-eligible paths: `reviewBot.autoMerge.neverEligible` in
+  `settings.json`, a list of globs.
+- Outside contributors (GitHub's `author_association` other than owner,
+  member or collaborator) are eligible only under a rule with
+  `outsideContributors: true`.
+- **Publishing (off by default).** With `"reviewBot": {"autoMerge":
+  {"publish": true}}` in the agent directory's `settings.json`, the
+  `ai-review/<name>` check's summary ends with the verdict:
+
+  ```text
+  Auto-merge (R-10):
+  - head: <40-hex SHA>
+  - verdict: eligible
+  - rule: docs (repository, .review/automerge.yaml)
+  - mode: shadow
+  - guards: 2 checked, none matched
+  ```
+
+  Only the operator can turn it on; the base branch's YAML cannot. The
+  bot still approves and merges nothing: review-process's state workflow
+  would act on `verdict: eligible` with `mode: act` on the current head's
+  check. A push makes a new head whose check says nothing until its review
+  completes, so eligibility is withdrawn until then.
 
 ## Knowledge from another repository (prototype)
 

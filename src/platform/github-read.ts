@@ -68,6 +68,7 @@ export class GhPrReader implements PrReader {
       labels?: Array<{ name?: string }>;
       draft?: boolean;
       html_url?: string;
+      author_association?: string;
       base: { sha: string; ref?: string };
       head: { sha: string; ref?: string };
     };
@@ -85,6 +86,7 @@ export class GhPrReader implements PrReader {
     if (pr.base.ref !== undefined) info.baseRef = pr.base.ref;
     if (pr.head.ref !== undefined) info.headRef = pr.head.ref;
     if (pr.html_url !== undefined) info.url = pr.html_url;
+    if (typeof pr.author_association === "string" && /^[A-Z_]{1,40}$/.test(pr.author_association)) info.authorAssociation = pr.author_association;
     return info;
   }
 

@@ -24,12 +24,17 @@
  * Progress. The next harvest lists artifacts from the newest one harvested
  * (`artifactsSince`, inclusive; storing is idempotent). An artifact that
  * could not be read holds the cursor at its time, so it is tried again.
- * PRs open at the last read stay in `openPrs` and are read again.
+ * PRs open at the last read stay in `openPrs` and are read again; ended PRs
+ * an auto-merge rule would have merged stay in `watchPrs` for
+ * `SHADOW_WATCH_DAYS`, so a revert is seen (R-10).
  */
 import { Value } from "typebox/value";
 import { BOT_VERSION, deriveOutcomes, prMetrics, prOutcomes, type PullTimeline, type ReviewThread, RunRecord, SavedScripts } from "../core/index.ts";
 import { HARVEST_STATE_SCHEMA_VERSION, type HarvestState, type Store } from "../store/index.ts";
 import { readZip } from "./zip.ts";
+
+/** R-10 (Q-77): how long after it ended a PR a rule would have merged is read again for a revert. */
+export const SHADOW_WATCH_DAYS = 14;
 
 export interface ArtifactInfo {
   id: number;
@@ -226,9 +231,12 @@ export async function harvest(o: HarvestOptions): Promise<HarvestReport> {
   const nextSince = held ?? cursor;
   if (nextSince !== undefined) report.state.artifactsSince = nextSince;
 
-  // 2. Outcomes and metrics of the PRs touched now, open last time, or asked for.
-  const prs = [...new Set([...touched, ...(prior?.openPrs ?? []), ...(o.prs ?? [])])].sort((a, b) => a - b);
+  // 2. Outcomes and metrics of the PRs touched now, open last time, watched for a revert (R-10), or asked for.
+  const nowMs = now().getTime();
+  const watching = (prior?.watchPrs ?? []).filter((w) => Date.parse(w.until) > nowMs);
+  const prs = [...new Set([...touched, ...(prior?.openPrs ?? []), ...watching.map((w) => w.number), ...(o.prs ?? [])])].sort((a, b) => a - b);
   const open = new Set<number>();
+  const watch = new Map(watching.map((w) => [w.number, w.until]));
   for (const n of prs) {
     try {
       const records = await o.store.listRunRecords(o.repo, n);
@@ -254,6 +262,13 @@ export async function harvest(o: HarvestOptions): Promise<HarvestReport> {
         ...(o.humanLabel !== undefined ? { humanLabel: o.humanLabel } : {}),
       });
       const putMetrics = await o.store.putPrMetrics(metrics);
+      // R-10 (Q-77): a PR a rule would have merged is read again for a while after it ended, so a revert is seen.
+      const ended = metrics.timings.endedAt === undefined ? NaN : Date.parse(metrics.timings.endedAt);
+      if (metrics.autoMerge?.wouldHaveMerged === true && pull.state !== "open" && !Number.isNaN(ended)) {
+        const until = new Date(ended + SHADOW_WATCH_DAYS * 86_400_000).toISOString();
+        if (Date.parse(until) > nowMs) watch.set(n, until);
+        else watch.delete(n);
+      }
       report.prs.push({ number: n, state: pull.state, published: findings.length, changed: put.changed || putMetrics.changed });
     } catch (e) {
       report.errors.push(`PR ${n}: ${message(e)}`);
@@ -261,6 +276,7 @@ export async function harvest(o: HarvestOptions): Promise<HarvestReport> {
     }
   }
   report.state.openPrs = [...open].sort((a, b) => a - b);
+  if (watch.size > 0) report.state.watchPrs = [...watch].map(([number, until]) => ({ number, until })).sort((a, b) => a.number - b.number);
   await o.store.putHarvestState(o.repo, report.state);
   return report;
 }

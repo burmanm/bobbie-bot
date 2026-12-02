@@ -18,6 +18,7 @@ import { snapshotLookup } from "./lookup.ts";
 import { type ConfigInputs } from "./config.ts";
 import { runReview, type ReviewRunResult } from "./run.ts";
 import type { RulesInput } from "./knowledge.ts";
+import { parseAgentSettings } from "./agent-settings.ts";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "prs");
 const BASIC = join(FIXTURES, "basic");
@@ -54,6 +55,8 @@ interface RunOpts {
   inputs?: ConfigInputs;
   waiting?: WaitingInput;
   rules?: RulesInput;
+  /** The agent directory's settings.json text (F-7), for settings a test needs. */
+  settings?: string;
 }
 
 async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: DryRunPlatform; calls: string[]; logs: string[] }> {
@@ -70,6 +73,7 @@ async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: Dry
     log: (l) => logs.push(l),
     ...(o.waiting === undefined ? {} : { waiting: o.waiting }),
     ...(o.rules === undefined ? {} : { rules: o.rules }),
+    ...(o.settings === undefined ? {} : { agent: { dir: mkdtempSync(join(work, "agent-")), settings: parseAgentSettings(o.settings) } }),
   });
   return { result, platform, calls: scripted.calls, logs };
 }
@@ -378,6 +382,94 @@ describe("central rules (R-9)", () => {
     const { result } = await run({ dir: fixture, script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n", source: { for: "example/rules" } }) } });
     const context = readFileSync(join(result.runDir!, "inputs", "context.md"), "utf8");
     assert.match(context, /This PR edits `org\/zz_generated.go`\. The versions below are the base branch's/);
+  });
+});
+
+describe("auto-merge verdict (R-10 step 2): recorded on every run, published nowhere", () => {
+  const PASSED: WaitingInput = { headSeenAt: "2026-11-17T09:00:00Z", ci: "passed" };
+  /** The basic fixture with auto-merge rules on the base branch and the author a member. */
+  function withRules(o: { rules?: string; comments?: unknown[]; draft?: boolean; headRules?: string } = {}): string {
+    const dir = copyFixture("basic");
+    mkdirSync(join(dir, "base", ".review"), { recursive: true });
+    writeFileSync(join(dir, "base", ".review", "automerge.yaml"), o.rules ?? "rules:\n  - id: everything\n    paths: ['**']\n");
+    if (o.headRules !== undefined) {
+      mkdirSync(join(dir, "head", ".review"), { recursive: true });
+      writeFileSync(join(dir, "head", ".review", "automerge.yaml"), o.headRules);
+    }
+    const pr = JSON.parse(readFileSync(join(dir, "pr.json"), "utf8")) as Record<string, unknown>;
+    pr.authorAssociation = "MEMBER";
+    if (o.draft === true) pr.draft = true;
+    writeFileSync(join(dir, "pr.json"), JSON.stringify(pr));
+    if (o.comments !== undefined) writeFileSync(join(dir, "comments.json"), JSON.stringify(o.comments));
+    return dir;
+  }
+  const quiet = (): Script => ({ reviewer: [{ text: "Nothing to report." } as never], verifier: [] });
+
+  test("a clean PR inside a rule, CI passed: eligible under the rule, shadow; the check and the review say nothing of it", async () => {
+    const { result, platform, logs } = await run({ dir: withRules({ comments: [] }), script: quiet(), waiting: PASSED });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const v = readRecord(result).run.autoMerge!;
+    assert.equal(v.eligible, true, JSON.stringify(v));
+    assert.deepEqual(v.rule, { id: "everything", level: "repository", source: ".review/automerge.yaml", mode: "shadow" });
+    assert.equal(v.headSha, HEAD);
+    assert.ok(logs.some((l) => /^R-10 auto-merge \(shadow\) 89abcde: eligible under rule everything/.test(l)));
+    const out = JSON.stringify(platform.output);
+    assert.doesNotMatch(out, /auto-merge|eligib|everything/i, "published nowhere");
+  });
+
+  test("the review's findings, an unresolved human thread and no CI result block it; a run without rule files records no verdict", async () => {
+    const { result } = await run({ dir: withRules(), script: basicScript() });
+    const v = readRecord(result).run.autoMerge!;
+    assert.equal(v.eligible, false);
+    assert.ok(v.blockers.some((b) => /Important finding/.test(b)), v.blockers.join(" | "));
+    assert.ok(v.blockers.some((b) => /open thread/.test(b)));
+    assert.ok(v.blockers.includes("no CI result from the gate"));
+    assert.equal(v.rules[0]!.eligible, true, "the rule's own conditions hold");
+    const plain = await run({ script: basicScript() });
+    assert.equal(readRecord(plain.result).run.autoMerge, undefined);
+  });
+
+  test("R-10 step 4: with reviewBot.autoMerge.publish the check states the verdict for its head, inert; never the review; off by default", async () => {
+    const on = await run({ dir: withRules({ comments: [] }), script: quiet(), waiting: PASSED, settings: '{"reviewBot":{"autoMerge":{"publish":true}}}' });
+    assert.equal(on.result.conclusion, "success", on.result.checkSummary);
+    const check = on.platform.output.check_run!.output!;
+    assert.match(check.summary, /Auto-merge \(R-10\):\n- head: 89abcdef0123456789abcdef0123456789abcdef\n- verdict: eligible\n- rule: everything \(repository, \.review\/automerge\.yaml\)\n- mode: shadow\n- guards: 0 checked, none matched$/);
+    assert.equal(readRecord(on.result).run.result.summary, on.result.checkSummary, "the record keeps what was written");
+    assert.doesNotMatch(on.platform.output.review!.body, /Auto-merge/);
+    // Not eligible: the reasons, from PR paths too, inert (H-51).
+    const off = await run({ dir: withRules(), script: basicScript(), settings: '{"reviewBot":{"autoMerge":{"publish":true}}}' });
+    assert.match(off.platform.output.check_run!.output!.summary, /- verdict: not eligible\n- because: /);
+    assertInert(off.platform.output.check_run!.output!.summary.replace(/^[\s\S]*Auto-merge/, ""));
+    // The repository's YAML cannot turn publishing on: it is the operator's.
+    const dir = withRules({ comments: [] });
+    writeFileSync(join(dir, "base", ".review", "review-bot.yaml"), "autoMerge:\n  publish: true\n");
+    const yaml = await run({ dir, script: quiet(), waiting: PASSED });
+    assert.doesNotMatch(yaml.platform.output.check_run?.output?.summary ?? "", /Auto-merge/);
+  });
+
+  test("a skipped run records a verdict too: not eligible", async () => {
+    const { result } = await run({ dir: withRules({ draft: true }), script: quiet(), waiting: PASSED });
+    assert.equal(result.conclusion, "skipped");
+    const v = readRecord(result).run.autoMerge!;
+    assert.equal(v.eligible, false);
+    assert.ok(v.blockers.some((b) => /diff was not read/.test(b)));
+    assert.ok(v.blockers.some((b) => /completed skipped/.test(b)));
+  });
+
+  test("the rules are the base branch's (D-7); central rules and guards apply; a guard at any level blocks", async () => {
+    // The PR's own automerge.yaml would let anything in with act; the base's rule is narrow.
+    const dir = withRules({ comments: [], rules: "rules:\n  - id: docs\n    paths: ['docs/**']\n", headRules: "rules:\n  - id: anything\n    paths: ['**']\n    mode: act\n" });
+    const rules = mkdtempSync(join(work, "am-rules-"));
+    mkdirSync(join(rules, "org"));
+    writeFileSync(join(rules, "org", "automerge.yaml"), "rules:\n  - id: org-all\n    paths: ['**']\n    mode: act\n");
+    writeFileSync(join(rules, "org", "guards.yaml"), "guards:\n  - id: store\n    paths: ['pkg/store/**']\n");
+    const { result } = await run({ dir, script: quiet(), waiting: PASSED, rules: { dir: rules, ref: `example/rules@${"1".repeat(40)}` } });
+    const v = readRecord(result).run.autoMerge!;
+    assert.deepEqual(v.rules.map((r) => [r.id, r.level, r.mode, r.eligible]), [["org-all", "org", "act", true], ["docs", "repository", "shadow", false]]);
+    assert.ok(!v.rules.some((r) => r.id === "anything"), "never the PR's");
+    assert.equal(v.eligible, false);
+    assert.deepEqual(v.guards.matched.map((g) => [g.id, g.level]), [["store", "org"]]);
+    assert.ok(readRecord(result).run.knowledgeFiles.some((f) => f.startsWith("rules:org/automerge.yaml#sha256=")));
   });
 });
 

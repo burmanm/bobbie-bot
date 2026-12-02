@@ -109,3 +109,9 @@ contract in I-2.
   auto-merge) belong to the state workflow. It would also need a state for
   "merging without a person" and a definition of how that counts in
   `review-metrics`.
+  As built (R-10 step 4, bot side only): with `reviewBot.autoMerge.publish`
+  the `ai-review/<name>` check's summary ends with an `Auto-merge (R-10):`
+  block (`head`, `verdict: eligible` or `not eligible`, `rule`, `mode`,
+  `guards`). The state workflow would act only on `verdict: eligible` with
+  `mode: act`, read from the check of the PR's current head, whose
+  conclusion is `success`. Nothing in review-process reads it yet.

@@ -385,6 +385,8 @@ case "$cmd" in
       docker_args+=(-v "$work/knowledge:/knowledge:ro")
       args+=(--knowledge-dir /knowledge)
     fi
+    # R-10: a PR changing the agent directory is never eligible for auto-merge.
+    if [[ -n "$agent_path" ]]; then args+=(--agent-dir-path "$agent_path"); fi
     if [[ -n "$rules_repo" ]]; then
       rules_in="$work/rules-in"
       [[ -d "$rules_in" && ! -L "$rules_in" && -f "$rules_in/rules.json" && ! -L "$rules_in/rules.json" ]] || fail "rules-repo is set but $rules_in has no rules.json (the gate fetches the rules; the review job downloads them)"

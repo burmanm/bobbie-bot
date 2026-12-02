@@ -187,6 +187,16 @@ const RoleSettings = Type.Object(
  */
 const ReviewBotCodemode = Type.Object({ models: Type.Optional(Type.Boolean()) }, { additionalProperties: false });
 
+/** R-10 (Q-75): paths no auto-merge rule may merge, beyond the built-in list. */
+const AutoMergeSettings = Type.Object(
+  {
+    /** R-10 step 4 (Q-78): state the verdict in the check run's summary. Off by default. */
+    publish: Type.Optional(Type.Boolean()),
+    neverEligible: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 200, pattern: "^[^\\u0000-\\u001f\\u007f]+$" }), { maxItems: 100 })),
+  },
+  { additionalProperties: false },
+);
+
 /** S-5, Q-8: `post` an unverified Important finding as a labelled thread, or list it in the `summary` only. */
 export const UNVERIFIED_POLICIES = ["post", "summary"] as const;
 export type UnverifiedPolicy = (typeof UNVERIFIED_POLICIES)[number];
@@ -202,6 +212,8 @@ export const ReviewBotSettings = Type.Object(
     authorization: Type.Optional(AuthorizationSchema),
     /** Where an Important finding the verifier could neither confirm nor refute goes (S-5, Q-8): a labelled thread (default) or the summary only. */
     unverified: Type.Optional(Type.Enum(UNVERIFIED_POLICIES)),
+    /** R-10: auto-merge verdicts. Extra never-eligible globs; the rules themselves live in the repositories (`automerge.yaml`). */
+    autoMerge: Type.Optional(AutoMergeSettings),
   },
   { additionalProperties: false },
 );

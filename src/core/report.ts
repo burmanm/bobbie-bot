@@ -147,6 +147,40 @@ export const ReportWeek = Type.Object(
 );
 export type ReportWeek = Static<typeof ReportWeek>;
 
+/**
+ * R-10 shadow outcomes per rule (Q-77): ended PRs of the period that a rule
+ * would have merged, and what followed; open ones are counted apart.
+ */
+export const AutoMergeShadow = Type.Object(
+  {
+    /** PRs with at least one verdict (ended in the period, or open). */
+    prsWithVerdict: Count,
+    rules: Type.Array(
+      Type.Object(
+        {
+          rule: Type.String(),
+          level: Type.String(),
+          mode: Type.String(),
+          /** Ended PRs it would have merged. */
+          wouldHaveMerged: Count,
+          clean: Count,
+          changesRequested: Count,
+          peopleThreads: Count,
+          pushedAfter: Count,
+          reverted: Count,
+          /** Open PRs it would have merged: what follows is not known yet. */
+          open: Count,
+          /** Ended PRs it would have merged that were not clean, ascending (at most 50). */
+          notClean: Type.Array(Type.Integer({ minimum: 1 })),
+        },
+        { additionalProperties: false },
+      ),
+    ),
+  },
+  { additionalProperties: false },
+);
+export type AutoMergeShadow = Static<typeof AutoMergeShadow>;
+
 export const RepoReport = Type.Object(
   {
     repo: Type.String(),
@@ -157,6 +191,8 @@ export const RepoReport = Type.Object(
     /** Every week of the report together. */
     all: Aggregate,
     weeks: Type.Array(ReportWeek),
+    /** R-10: present when any PR recorded an auto-merge verdict. */
+    autoMerge: Type.Optional(AutoMergeShadow),
   },
   { additionalProperties: false },
 );
@@ -334,10 +370,12 @@ export function buildReport(input: ReportInput): LoopReport {
     for (const o of r.outcomes) seen(o.generatedAt);
     const open = { prs: 0, findingsPublished: 0, threadsOpen: 0 };
     let undated = 0;
+    const shadowOpen: PrMetrics[] = [];
     const byWeek = new Map<string, { start: string; prs: Pr[] }>();
     for (const m of [...r.metrics].sort((a, b) => a.prNumber - b.prNumber)) {
       seen(m.generatedAt);
       if (m.state === "open") {
+        if (m.autoMerge !== undefined) shadowOpen.push(m);
         open.prs++;
         open.findingsPublished += m.botComments.findings.important + m.botComments.findings.nit + m.botComments.findings.preExisting;
         open.threadsOpen += m.open;
@@ -366,7 +404,10 @@ export function buildReport(input: ReportInput): LoopReport {
       };
     });
     const all = [...byWeek.values()].flatMap((w) => w.prs);
-    repos.push({ repo: r.repo, open, undated, all: aggregate(all), weeks });
+    const repoReport: RepoReport = { repo: r.repo, open, undated, all: aggregate(all), weeks };
+    const shadow = autoMergeShadow(all.map((p) => p.m), shadowOpen);
+    if (shadow !== undefined) repoReport.autoMerge = shadow;
+    repos.push(repoReport);
   }
 
   const report: LoopReport = {
@@ -381,6 +422,34 @@ export function buildReport(input: ReportInput): LoopReport {
   };
   if (sinceStart !== undefined) report.since = sinceStart;
   return report;
+}
+
+/** R-10 shadow outcomes per rule (Q-77); undefined when no PR has a verdict. */
+export function autoMergeShadow(ended: readonly PrMetrics[], open: readonly PrMetrics[]): AutoMergeShadow | undefined {
+  const withVerdict = [...ended, ...open].filter((m) => m.autoMerge !== undefined);
+  if (withVerdict.length === 0) return undefined;
+  const rules = new Map<string, AutoMergeShadow["rules"][number]>();
+  const entry = (m: PrMetrics) => {
+    const f = m.autoMerge!.first!;
+    const key = JSON.stringify([f.level, f.rule]);
+    const e = rules.get(key) ?? { rule: f.rule, level: f.level, mode: f.mode, wouldHaveMerged: 0, clean: 0, changesRequested: 0, peopleThreads: 0, pushedAfter: 0, reverted: 0, open: 0, notClean: [] };
+    rules.set(key, e);
+    return e;
+  };
+  for (const m of [...ended].sort((a, b) => a.prNumber - b.prNumber)) {
+    const a = m.autoMerge;
+    if (a?.first === undefined || a.followed === undefined) continue;
+    const e = entry(m);
+    e.wouldHaveMerged++;
+    if (a.clean === true) e.clean++;
+    else if (e.notClean.length < 50) e.notClean.push(m.prNumber);
+    if (a.followed.changesRequested > 0) e.changesRequested++;
+    if (a.followed.peopleThreads > 0) e.peopleThreads++;
+    if (a.followed.pushes > 0) e.pushedAfter++;
+    if (a.followed.reverted) e.reverted++;
+  }
+  for (const m of open) if (m.autoMerge?.first !== undefined) entry(m).open++;
+  return { prsWithVerdict: withVerdict.length, rules: [...rules.values()].sort((a, b) => cmp(a.level, b.level) || cmp(a.rule, b.rule)) };
 }
 
 // ---- Markdown ------------------------------------------------------------------
@@ -498,6 +567,31 @@ export function renderReportMarkdown(r: LoopReport): string {
         (repo.undated > 0 ? ` ${repo.undated} ended PR(s) without an end time are left out.` : ""),
       "",
     );
+    if (repo.autoMerge !== undefined) {
+      out.push(
+        "### Auto-merge rules, shadow (R-10)",
+        "",
+        `${repo.autoMerge.prsWithVerdict} PR(s) with a verdict. For each rule, the ended PRs it would have merged and what followed the first eligible verdict; clean is no change request, no person's thread and no revert. Nothing was merged by these verdicts.`,
+        "",
+      );
+      out.push(
+        ...markdownTable(
+          ["Rule", "Mode", "Would have merged", "Clean", "Changes requested", "People's threads", "Pushed after", "Reverted", "Open", "Not clean"],
+          repo.autoMerge.rules.map((x) => [
+            untrustedCell(`${x.level}:${x.rule}`),
+            untrustedCell(x.mode),
+            String(x.wouldHaveMerged),
+            String(x.clean),
+            String(x.changesRequested),
+            String(x.peopleThreads),
+            String(x.pushedAfter),
+            String(x.reverted),
+            String(x.open),
+            x.notClean.length === 0 ? DASH : x.notClean.map((n) => `PR ${n}`).join(", "),
+          ]),
+        ),
+      );
+    }
     if (repo.weeks.length === 0) {
       out.push("No PR ended in the period.", "");
       continue;

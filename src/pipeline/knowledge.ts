@@ -19,6 +19,7 @@ import {
   candidateAreaDirs,
   isGuidelinesName,
   parseRulesRef,
+  RULES_AUTOMERGE,
   RULES_GUARDS,
   RULES_LEVELS,
   RULES_REVIEW_MD,
@@ -49,6 +50,8 @@ export interface Knowledge {
   botConfig?: KnowledgeFile;
   /** `.review/guards.yaml`, the repository's own guards (R-9, R-10), when present. */
   guards?: KnowledgeFile;
+  /** `.review/automerge.yaml`, the repository's own auto-merge rules (R-10), when present. */
+  automerge?: KnowledgeFile;
   /** Per-area `REVIEW.md` files, path order (A-5). Filled by `loadAreaReviews`. */
   areas: KnowledgeFile[];
   /** The tree the root `REVIEW.md` came from; area files come from the same one. */
@@ -68,6 +71,8 @@ export interface Rules {
   guidelines: KnowledgeFile[];
   /** `guards.yaml` of each level that has one (R-10 evaluates them). */
   guards: KnowledgeFile[];
+  /** `automerge.yaml` of each level that has one (R-10). */
+  automerge: KnowledgeFile[];
 }
 
 export interface RulesInput {
@@ -134,6 +139,8 @@ function fromTree(root: string, source: "base" | "override"): Knowledge {
   if (yaml !== undefined) k.botConfig = file(".review/review-bot.yaml", source, yaml, origin(".review/review-bot.yaml"));
   const guards = read(".review/guards.yaml");
   if (guards !== undefined) k.guards = file(".review/guards.yaml", source, guards, origin(".review/guards.yaml"));
+  const automerge = read(".review/automerge.yaml");
+  if (automerge !== undefined) k.automerge = file(".review/automerge.yaml", source, automerge, origin(".review/automerge.yaml"));
   return k;
 }
 
@@ -145,6 +152,7 @@ export function loadKnowledge(baseTree: string, override: KnowledgeOverride = {}
   // Bot settings and guards stay the base branch's unless the override directory has its own.
   if (k.botConfig === undefined && base.botConfig !== undefined) k.botConfig = base.botConfig;
   if (k.guards === undefined && base.guards !== undefined) k.guards = base.guards;
+  if (k.automerge === undefined && base.automerge !== undefined) k.automerge = base.automerge;
   for (const g of override.guidelines ?? []) {
     const abs = resolve(g);
     const st = statSync(abs);
@@ -190,7 +198,7 @@ export function loadRules(input: RulesInput, reviewedRepo: string): Rules {
       throw new RulesError((e as Error).message);
     }
   }
-  const rules: Rules = { repo, sha, reviews: [], guidelines: [], guards: [] };
+  const rules: Rules = { repo, sha, reviews: [], guidelines: [], guards: [], automerge: [] };
   for (const level of RULES_LEVELS) {
     const levelDir = rulesLevelDir(level, reviewedRepo);
     const at = (name: string): KnowledgeFile | undefined => {
@@ -204,6 +212,8 @@ export function loadRules(input: RulesInput, reviewedRepo: string): Rules {
     if (review !== undefined) rules.reviews.push(review);
     const guards = at(RULES_GUARDS);
     if (guards !== undefined) rules.guards.push(guards);
+    const automerge = at(RULES_AUTOMERGE);
+    if (automerge !== undefined) rules.automerge.push(automerge);
     const abs = join(dir, levelDir);
     if (existsSync(abs) && statSync(abs).isDirectory()) {
       for (const name of readdirSync(abs).filter(isGuidelinesName).sort()) {
@@ -243,8 +253,8 @@ export function loadAreaReviews(k: Knowledge, paths: readonly string[]): Knowled
 
 /** The files the run loaded, for the run record (A-6). */
 export function knowledgeFileList(k: Knowledge): string[] {
-  const rules = k.rules === undefined ? [] : [...k.rules.reviews, ...k.rules.guidelines, ...k.rules.guards];
-  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig, k.guards].filter((f): f is KnowledgeFile => f !== undefined);
+  const rules = k.rules === undefined ? [] : [...k.rules.reviews, ...k.rules.guidelines, ...k.rules.guards, ...k.rules.automerge];
+  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig, k.guards, k.automerge].filter((f): f is KnowledgeFile => f !== undefined);
   return all.map((f) =>
     f.source === "base" ? `base:${f.path}` : f.source === "rules" ? `${f.path}#sha256=${f.sha256.slice(0, 12)}` : `override:${f.origin}#sha256=${f.sha256.slice(0, 12)}`,
   );

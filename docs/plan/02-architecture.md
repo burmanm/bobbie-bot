@@ -104,6 +104,7 @@ branch ([D-7](README.md#key-decisions)).
 | `AGENTS.md` (root) | repo owners | What the project is, conventions, how to verify, what counts as user-facing. Also checked for lines the PR makes stale |
 | `REVIEW.md` (root, optionally per area) | code owners | What failure looks like, focus, don't-flag, needs-human, skip paths, evidence rules, limits, summary format |
 | `.review/<family>-guidelines.md` | vendored from the source-of-truth repo | Rules shared by a family of repositories |
+| `.review/automerge.yaml` (optional) | repo owners | Auto-merge rules ([R-10](07-roadmap.md#r-10--auto-merge-rules)): which PRs a rule would merge. Adds to the rules repository's (R-10 step 1) |
 | `.review/guards.yaml` (optional) | repo owners | Guards for auto-merge rules ([R-10](07-roadmap.md#r-10--auto-merge-rules)): PRs no rule may merge. Adds to the organization's guards and cannot lift them (R-9 step 2) |
 | `.review/review-bot.yaml` (optional) | repo owners | Bot settings only: role→model map, limits, skip rules, authorization label, CI wait. Can only narrow the operator's models and limits (choose among `enabledModels`, lower limits), and can never add providers, endpoints, packages or tools ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
 
@@ -130,7 +131,7 @@ branch ([D-7](README.md#key-decisions)).
   above; the repository's own `REVIEW.md` wins on conflict.
   As built (R-9 step 1): `org/` and `repos/<name>/` of the rules
   repository, each with `REVIEW.md`, `<name>-guidelines.md` and
-  `guards.yaml` read and nothing else (Q-64). The reviewer gets them in a
+  `guards.yaml` read and nothing else (Q-64; R-10 adds `automerge.yaml`). The reviewer gets them in a
   "Central rules" section before the repository's own files, organization
   first. Their skip paths and nit caps combine like area files' (Q-65). A
   central `repos/<name>/REVIEW.md` onboards a repository; `org/REVIEW.md`
@@ -160,6 +161,10 @@ review process's shared report envelope (`tool`, `toolVersion`, `repo`,
   `models.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)).
 - Inputs: file list with exclusions and reasons; which knowledge files were
   loaded.
+- The auto-merge eligibility verdict for the head, when any auto-merge rule
+  was read ([R-10](07-roadmap.md#r-10--auto-merge-rules)): eligible or not,
+  the rule, every rule's failed conditions, the blockers, the guards
+  checked and matched. The rules commit is in the versions.
 - Findings, questions and needs-human notes: **all** of them, with final
   `status` and `statusReason`.
 - Per-step usage: tokens in/out/cached, cost, wall time, outcome

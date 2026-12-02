@@ -314,3 +314,55 @@ test("a PR asked for without run records is skipped, not stored empty", async ()
     assert.deepEqual(await new DirectoryStore(root, "main").listOutcomePrs("o/r"), []);
   });
 });
+
+test("R-10 shadow: a PR a rule would have merged is watched after it ended, so a later revert reaches its record; the watch ends", async () => {
+  await withRoot(async (root) => {
+    const gh = new FakeHarvestGitHub();
+    gh.runs.set(1, { id: 1, path: WF, event: "pull_request_target" });
+    const rec = reviewRecord({ pr: 7, runId: "1", commentId: 71, fingerprint: FP7 });
+    rec.findings = [];
+    rec.run.autoMerge = {
+      headSha: rec.run.headSha,
+      eligible: true,
+      rule: { id: "docs", level: "repository", source: ".review/automerge.yaml", mode: "shadow" },
+      blockers: [],
+      rules: [{ id: "docs", level: "repository", source: ".review/automerge.yaml", mode: "shadow", eligible: true, failed: [] }],
+      guards: { checked: 0, matched: [] },
+      errors: [],
+    };
+    gh.artifacts.push({ id: 11, name: "review-bot-record-main-pr7-1-1", createdAt: "2026-11-20T10:00:00Z", runId: 1, zip: recordZip("run-1", rec) });
+    const merged = { state: "closed" as const, merged: true, author: "alice", createdAt: "2026-11-20T09:00:00Z", mergedAt: "2026-11-20T12:00:00Z", closedAt: "2026-11-20T12:00:00Z" };
+    gh.pulls.set(7, { ...merged, timeline: [{ __typename: "MergedEvent", createdAt: "2026-11-20T12:00:00Z" }] });
+    gh.threads.set(7, []);
+    const store = new DirectoryStore(root, "main");
+
+    const first = await run(gh, root, { now: "2026-11-21T00:00:00Z" });
+    assert.deepEqual(first.errors, []);
+    assert.deepEqual(first.state.watchPrs, [{ number: 7, until: "2026-12-04T12:00:00.000Z" }]);
+    assert.equal((await store.getPrMetrics("o/r", 7))!.autoMerge!.clean, true);
+
+    // A week later GitHub's revert lands; the watched PR is read again although it is closed and no artifact touched it.
+    gh.pulls.set(7, {
+      ...merged,
+      timeline: [
+        { __typename: "MergedEvent", createdAt: "2026-11-20T12:00:00Z" },
+        {
+          __typename: "CrossReferencedEvent",
+          createdAt: "2026-11-27T09:00:00Z",
+          source: { __typename: "PullRequest", number: 9, title: 'Revert "docs"', body: "Reverts o/r#7", merged: true, mergedAt: "2026-11-27T10:00:00Z", repository: { nameWithOwner: "o/r" } },
+        },
+      ],
+    });
+    const second = await run(gh, root, { now: "2026-11-28T00:00:00Z", since: "2026-11-25T00:00:00Z" });
+    assert.equal(second.artifacts.listed, 0, "no artifact touched it");
+    assert.deepEqual(second.prs.map((p) => p.number), [7]);
+    const m = (await store.getPrMetrics("o/r", 7))!;
+    assert.equal(m.autoMerge!.followed!.reverted, true);
+    assert.equal(m.autoMerge!.clean, false);
+
+    // After the watch period it is no longer watched (the inclusive artifact cursor may still list its artifact).
+    const third = await run(gh, root, { now: "2026-12-05T00:00:00Z", since: "2026-11-25T00:00:00Z" });
+    assert.deepEqual(third.prs, []);
+    assert.equal(third.state.watchPrs, undefined);
+  });
+});

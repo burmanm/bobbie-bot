@@ -530,18 +530,76 @@ In order, each step one change that passes typecheck and tests:
 | # | Step | Done when |
 |---|---|---|
 | 1 | Rule and guard schema; evaluator as pure code in `core` | Fixtures for each condition and each guard; a guard at any level blocks; a PR touching a never-eligible file is never eligible |
+| 2 | Verdict in the run record, shadow only | Recorded on every run, published nowhere; changes nothing on the PR |
+| 3 | Shadow outcomes in the harvest, per-PR record and report | Each "would have merged" PR on a fixture timeline is matched with what followed: change requests, people's findings, revert |
+| 4 | Verdict published on the PR; review-process acts on it | A rule switched to acting causes a merge through the state workflow; a push before the merge withdraws it |
 
 Guards already exist (R-9 step 2): `guards.yaml` at the organization, central
 per-repository and repository levels, the schema and the merge in
 `src/core/guards.ts` (`mergeGuards`, `matchGuards`), and the review records
 which guards match a PR in `02-deterministic.json`. Step 1 adds the rules
 and the evaluator that uses them.
-| 2 | Verdict in the run record, shadow only | Recorded on every run, published nowhere; changes nothing on the PR |
-| 3 | Shadow outcomes in the harvest, per-PR record and report | Each "would have merged" PR on a fixture timeline is matched with what followed: change requests, people's findings, revert |
-| 4 | Verdict published on the PR; review-process acts on it | A rule switched to acting causes a merge through the state workflow; a push before the merge withdraws it |
+
+As built (step 1, `src/core/automerge.ts`): rules in `automerge.yaml` at the
+three levels (Q-72); `evaluateAutoMerge` gives a verdict per head SHA from
+blockers that hold for every rule (never-eligible files, Q-75; any matching
+guard; the review's result and CI, Q-73) and each rule's conditions
+(paths or a dependency bump, file and line limits, authors, labels, outside
+contributors, Q-74). It names the rule that would merge, every rule's
+failed conditions, the guards checked and matched, and unreadable files.
+
+As built (step 2): the review loads the rules and guards of every level
+from the base branch and the rules repository before any skip, and when
+it completes the check it computes the verdict for that head and stores
+it in the run record as `run.autoMerge` (Q-76). Nothing is published: the
+check, the review and the comments are as without rules. The review is
+told the agent directory's path in the repository (`--agent-dir-path`,
+passed by the action) and reads extra never-eligible globs from
+`reviewBot.autoMerge.neverEligible` in `settings.json`; GitHub's
+`author_association` decides who is an outside contributor (Q-74).
+
+As built (step 3): the harvest's per-PR record has `autoMerge`: the
+verdicts, the first eligible one and what followed it (people's change
+requests and threads, pushes, a revert read from GitHub's cross-reference
+of a revert PR), and whether it stayed clean; a PR a rule would have
+merged is read again for 14 days after it ended. The Loop A report has
+per rule the ended PRs it would have merged, clean or not, and the open
+ones (Q-77).
+
+As built (step 4, the bot's side only): with `reviewBot.autoMerge.publish`
+in `settings.json` (off by default; the base branch's YAML cannot set it)
+the check's summary states the verdict for its head SHA, the rule and
+mode, and the guards checked (Q-78). Review-process's side, the state
+workflow approving and merging through GitHub auto-merge, is not built
+(it lives in review-process, Q-23), so step 4's "done when" is not met.
+
+Steps 1 to 3 implemented 2026-12-02 (branch `claude/r10-automerge`, on R-9
+merged with master), and step 4's bot side; tested with fakes, fixture
+timelines and pi's scripted provider only. The choices are Q-72 to Q-78,
+H-86, and the "As built" notes in [02-architecture.md](02-architecture.md)
+(A-5, A-6), [10-metrics.md](10-metrics.md) (O-1) and
+[09-process-integration.md](09-process-integration.md) (I-5). Not built:
+review-process acting on a verdict (the approving identity, GitHub
+auto-merge, a state for merging without a person, Q-23); the console
+listing every decision (R-8); a rule switched to acting after its shadow
+numbers are reviewed (Q-24: a merged change setting `mode: act` is the
+mechanism, but no threshold is enforced); label and size conditions in
+guards (they are rule conditions); hand-written reverts and missed
+findings in the shadow outcomes (Q-77); verdicts in the gate's own records
+(Q-76).
 
 Exit: one rule acts on the pilot after a shadow period in which no PR it
 would have merged was later changed at a person's request or reverted.
+
+Status 2026-12-02: the exit is not met and cannot be checked offline. It
+needs rules in `automerge.yaml` on the pilot with the CI wait on (a
+verdict needs required CI to have passed, Q-73), a shadow period whose
+report shows no PR a rule would have merged being changed at a person's
+request or reverted, a merged change switching the rule to `mode: act`,
+publishing turned on, and review-process's state workflow approving and
+merging on the verdict. Offline, a rule's verdict is computed and
+recorded on every run, nothing is published by default, and the shadow
+outcomes reach the per-PR record and the report.
 
 ## Deferred on purpose
 
@@ -650,3 +708,10 @@ until the owner decides otherwise.
 | Q-69 | At which commit are the central rules read (R-9 "read at a recorded SHA")? | **As built:** the rules repository's default branch head when the gate runs, recorded in `rules.json` and the run record, or a commit pinned with `REVIEW_BOT_RULES_REF`. Head means a merged rule applies to the next review without touching every repository; pinning means a change needs a variable update. Nothing checks that the default branch only takes reviewed PRs: that is the rules repository's branch protection (D-20) |
 | Q-70 | When is a lesson the same in two repositories (L-3 level 5)? | **As built:** clusters with the same outcome, category and place (first directory and kind of file), each at the threshold in its own repository and with a `REVIEW.md` action; missed issues at the same place likewise. The cited rule is not compared, since each repository cites its own `REVIEW.md`, so two different rules on the same kind of code can be grouped. Fixed clusters and check candidates are never shared lessons: a check is per repository. The report lists them and names `org/REVIEW.md` of the rules repository (`--rules-repo`); nothing drafts one by itself |
 | Q-71 | Which learn proposals go to the rules repository, and under which budget (R-9, L-3 level 5)? | **As built:** those drafted with `learn draft --target org\|repo`, and, with `--from-github --rules-repo`, those of a repository that has no `REVIEW.md` of its own but a central one. A proposal is drafted from one repository's cluster even for `org/REVIEW.md`; validation replays that repository's PRs only, and the PR says the line applies to every repository. A shared lesson (Q-70) is not drafted as such. The budget (2 open) is counted per repository a PR is opened on, so the rules repository has its own; "already proposed" looks in both repositories. The learn App needs write access to the rules repository |
+| Q-72 | Where do auto-merge rules live, how do levels combine, and what must a rule limit (R-10)? | **As built:** `automerge.yaml` at the same three levels as guards (rules repository `org/` and `repos/<name>/`, the repository's `.review/automerge.yaml` on the base branch). Every level's rules apply, so a repository can add a rule for itself, bounded by the organization's guards; a rule passes when all of its conditions hold. A rule must set `paths` or `dependencyBump` (its mechanical limit); size limits, authors and labels are optional. A file that cannot be read contributes no rule (fewer PRs eligible), and its error is in the verdict. `mode: act` marks a rule that may act; the default is `shadow`. When both an `act` and a `shadow` rule pass, the `act` one is named |
+| Q-73 | Which review results stop every rule (R-10 "conditions on the review result")? | **As built:** the check not completed `success` (skipped, partial or failed), any Important finding published this round (inline or, with `unverified: summary`, in the summary), any `Needs human:` note, any open thread (the bot's earlier findings not verified fixed this round, and people's review threads not marked resolved), and required CI not `passed` as the gate saw it. So a repository without a CI wait (`ci.require` off, `not-required`) has no eligible PR, nor does a local run. A `deps`-labelled PR the bot skips as dependency-only is never eligible either: a dependency-bump rule needs the deps-only skip off |
+| Q-74 | Who is an outside contributor for R-10 (C-4)? | **As built:** an author whose GitHub `author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR`, or whose association is not known. `MEMBER` counts as inside although an organization member may lack write access to the repository; the gate's permission check is not passed to the review. Bots such as Dependabot are usually outside, so a rule for them sets `outsideContributors: true` and names them in `authors` |
+| Q-75 | Which files make a PR never eligible (R-10)? | **As built:** `.github/**` (workflows, actions, `CODEOWNERS` there), `.review/**` (bot settings, guards, rules, vendored guidelines), `.pi/**`, any `REVIEW.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CODEOWNERS`, the agent directory's path when the review is told it, the operator's extra globs, and on the rules repository `org/` and `repos/`. Matched against new and old names |
+| Q-76 | When is a verdict recorded (R-10 step 2 "on every run")? | **As built:** on every run of the review job, skips and failures included, when at least one `automerge.yaml` was read (a repository with no rules gets no verdict field). It is computed when the check is completed, so it sees the final conclusion, the findings as published and the rechecks. The gate's own records (not authorized, CI failed, superseded) have no verdict: the gate loads no rules, and those PRs are not eligible anyway |
+| Q-77 | What counts as "what followed" a would-have-merged verdict (R-10 step 3), and for how long is it watched? | **As built:** after the first eligible verdict of the PR (its run's end): reviews requesting changes by people other than the author, review threads people opened (bots' are not counted), new heads pushed, and a revert, which is a merged PR of the same repository whose title starts `Revert "` and whose body starts `Reverts <owner/name>#<n>` (GitHub's revert button; a hand-written revert is missed). Clean means no change request, no person's thread and no revert; pushes alone do not make it unclean, since the author may push for any reason. The harvest reads such a PR again for 14 days after it ended; a later revert is missed. "Missed findings" (O-1) are not compared to the verdict time |
+| Q-78 | How is the verdict published (R-10 step 4, "a check run, or the output of the existing check")? | **As built:** in the existing `ai-review/<name>` check's summary, a block of `- key: value` lines ending it, only when the operator sets `reviewBot.autoMerge.publish` (off by default). Not a second check run: one check per head already exists, its identity is the one review-process trusts, and a new head's check supersedes it. Every verdict is published once on, shadow ones and not eligible ones included, so the state workflow must check `mode: act` itself. The summary passes through the inert-Markdown filter like the rest; reasons are capped at five |

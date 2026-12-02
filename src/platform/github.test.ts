@@ -172,6 +172,7 @@ describe("publish (S-7)", () => {
     const otherBotId = gh.addThreadRoot(OTHER_APP, findingBody("Another reviewer", 5, "ai-review/security"), "a.go", 40);
 
     const pr = await platform.getPullRequest();
+    assert.equal(pr.authorAssociation, "MEMBER", "R-10: read from author_association");
     await platform.startCheck(BOT, pr.headSha);
     const comments = await platform.listComments();
     assert.equal(comments.filter((c) => c.threadResolved === false).length, 6);

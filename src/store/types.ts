@@ -24,6 +24,13 @@ export const HarvestState = Type.Object(
     artifactsSince: Type.Optional(Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$" })),
     /** PRs that were open when last read; their outcomes are read again. */
     openPrs: Type.Array(Type.Integer({ minimum: 1 }), { maxItems: 10_000 }),
+    /**
+     * R-10 (Q-77): ended PRs an auto-merge rule would have merged, read again
+     * until `until` so a later revert is seen.
+     */
+    watchPrs: Type.Optional(
+      Type.Array(Type.Object({ number: Type.Integer({ minimum: 1 }), until: Type.String() }, { additionalProperties: false }), { maxItems: 10_000 }),
+    ),
   },
   { additionalProperties: false },
 );

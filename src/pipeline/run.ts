@@ -32,8 +32,14 @@ import {
   indexDiff,
   clampToDiff,
   isLive,
+  autoMergeCheckText,
+  autoMergeLine,
+  type AutoMergeVerdict,
+  evaluateAutoMerge,
+  type GuardSet,
   isRulesTreePath,
   matchGuards,
+  type RuleSet,
   type NeedsHumanNote,
   parseDiff,
   parseReviewMd,
@@ -86,7 +92,7 @@ import {
 import { buildContext } from "./context.ts";
 import { HISTORY_TOOL_NAMES, historyTools } from "./history-tools.ts";
 import { type Chunk, chunkByDirectory, deterministicPass, type DeterministicResult } from "./deterministic.ts";
-import { loadGuards } from "./guards.ts";
+import { hasAutoMergeRules, loadAutoMergeRules, loadGuards } from "./guards.ts";
 import {
   isKnowledgePath,
   isOnboarded,
@@ -103,7 +109,7 @@ import { loadMethod, type Method } from "./method.ts";
 import { buildReview, failureCommentBody, recheckReplyBody } from "./publish.ts";
 import { derivePriorState, openPriorFindings, ownThreads, type PriorFinding, type PriorState } from "./prior.ts";
 import { isValidRecheck, type Recheck, RECHECK_TOOLS, REVIEWER_TOOLS, VERIFIER_TOOLS } from "./tools.ts";
-import { dependencyLabelNote, dependencyOnlySkip, type SkipDecision, skipBeforeDiff } from "./skip.ts";
+import { DEFAULT_DEPENDENCY_PATHS, dependencyLabelNote, dependencyOnlySkip, type SkipDecision, skipBeforeDiff } from "./skip.ts";
 
 export interface ReviewRunOptions {
   platform: Platform;
@@ -131,6 +137,8 @@ export interface ReviewRunOptions {
   /** Reviewer name: the check run is `ai-review/<name>` and markers carry the same id. Default "main". */
   name?: string;
   knowledgeOverride?: KnowledgeOverride;
+  /** R-10: the operator's agent directory as a path in the reviewed repository, never eligible for auto-merge. */
+  autoMerge?: { agentDirPath?: string };
   /** Central rules (R-9): a rules directory and, without its `rules.json`, the commit it holds. */
   rules?: RulesInput;
   /** Dependency source cache (Go module cache), read-only. */
@@ -205,6 +213,18 @@ function defaultRunId(now: Date): string {
   return `local-${ts}-${randomBytes(3).toString("hex")}`;
 }
 
+/** R-10: the PR's changed paths (new and old names), files and added plus removed lines. */
+function changeOf(files: ReturnType<typeof parseDiff>): { paths: string[]; files: number; changedLines: number } {
+  const len = (r: { start: number; end: number }) => r.end - r.start + 1;
+  let changedLines = 0;
+  for (const f of files) for (const h of f.hunks) changedLines += [...h.added, ...h.removed].reduce((n, r) => n + len(r), 0);
+  return {
+    paths: [...new Set(files.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined))].sort(),
+    files: files.length,
+    changedLines,
+  };
+}
+
 function errorMessage(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
@@ -252,6 +272,13 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
   /** Tools from packages that were active in some step, for the summary (F-7). */
   const extraTools: ModuleTool[] = [];
   let partialNote: string | undefined;
+  // R-10: guards and auto-merge rules, the PR's changes and open threads, and the verdict (shadow only).
+  let guardSet: GuardSet | undefined;
+  let ruleSet: RuleSet | undefined;
+  let changed: { paths: string[]; files: number; changedLines: number } | undefined;
+  let humanOpenThreads = 0;
+  let botOpenThreads = 0;
+  let autoMerge: AutoMergeVerdict | undefined;
 
   // Run deadline (S-4 Limits, S-9). One signal for the whole run: aborted
   // with the caller's reason on cancellation, or with RUN_DEADLINE when the
@@ -335,6 +362,41 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     conclusion = c;
     checkSummary = summary;
     if (checkCompleted) return;
+    // R-10 step 2: the eligibility verdict for this head, from code alone; recorded, published nowhere.
+    if (ruleSet !== undefined && pr !== undefined) {
+      try {
+        autoMerge = evaluateAutoMerge(ruleSet, guardSet ?? { guards: [], errors: [] }, {
+          repo: pr.repo,
+          headSha: pr.headSha,
+          author: pr.author.login,
+          authorAssociation: pr.authorAssociation,
+          labels: pr.labels,
+          ...(changed === undefined ? {} : { paths: changed.paths, size: { files: changed.files, changedLines: changed.changedLines } }),
+          dependencyPaths: config?.skip.dependencies.paths ?? DEFAULT_DEPENDENCY_PATHS,
+          never: {
+            ...(o.autoMerge?.agentDirPath === undefined ? {} : { agentDirPath: o.autoMerge.agentDirPath }),
+            ...(settings.reviewBot.autoMerge?.neverEligible === undefined ? {} : { extra: settings.reviewBot.autoMerge.neverEligible }),
+            isRulesRepo: knowledge?.rules !== undefined && knowledge.rules.repo.toLowerCase() === pr.repo.toLowerCase(),
+          },
+          ci: o.waiting?.ci,
+          review: {
+            conclusion: c,
+            important: findings.filter((f) => f.status === "published" && f.tag === "important").length,
+            needsHuman: needsHuman.length,
+            openThreads: humanOpenThreads + botOpenThreads,
+          },
+        });
+        const publish = settings.reviewBot.autoMerge?.publish === true;
+        log(`R-10 auto-merge (${publish ? "published in the check" : "shadow"}) ${short(pr.headSha)}: ${autoMergeLine(autoMerge)}`);
+        // R-10 step 4 (Q-78): only when the operator turns it on; the review-process state workflow acts on it.
+        if (publish) {
+          summary = `${summary}\n\n${autoMergeCheckText(autoMerge)}`;
+          checkSummary = summary;
+        }
+      } catch (e) {
+        log(`R-10 auto-merge verdict failed: ${errorMessage(e)}`);
+      }
+    }
     checkCompleted = true;
     try {
       await o.platform.completeCheck({
@@ -465,6 +527,8 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     pr = await timed("S-1 pull request", () => o.platform.getPullRequest(), (p) => `${p.repo}#${p.number} head ${short(p.headSha)}`);
     await o.platform.startCheck(botId, pr.headSha);
     const comments: PrComment[] = await timed("S-1 comments", () => o.platform.listComments(), (c) => `${c.length}`);
+    // R-10: people's review threads not marked resolved are open threads.
+    humanOpenThreads = comments.filter((c) => c.kind === "review-comment" && c.inReplyTo === undefined && c.author.type !== "Bot" && c.threadResolved !== true).length;
     const currentPr = pr;
     await timed("S-1 base snapshot", () => o.snapshots.extract("base", currentPr.baseSha, heads.base));
     knowledge = loadKnowledge(heads.base, o.knowledgeOverride ?? {});
@@ -474,7 +538,13 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       } catch (e) {
         throw new ConfigError(`central rules (R-9): ${e instanceof Error ? e.message : String(e)}`);
       }
-      log(`S-1 rules ${knowledge.rules.repo}@${short(knowledge.rules.sha)}: ${knowledge.rules.reviews.length + knowledge.rules.guidelines.length + knowledge.rules.guards.length} file(s)`);
+      log(`S-1 rules ${knowledge.rules.repo}@${short(knowledge.rules.sha)}: ${knowledge.rules.reviews.length + knowledge.rules.guidelines.length + knowledge.rules.guards.length + knowledge.rules.automerge.length} file(s)`);
+    }
+    // R-9, R-10: guards and auto-merge rules of every level, before any skip, so every run gets a verdict.
+    guardSet = loadGuards(knowledge);
+    if (hasAutoMergeRules(knowledge)) {
+      ruleSet = loadAutoMergeRules(knowledge);
+      log(`S-1 auto-merge rules ${ruleSet.rules.length}${ruleSet.errors.length > 0 ? `, unreadable files ${ruleSet.errors.map((e) => e.source).join(", ")}` : ""}`);
     }
     const agentDir = o.agent?.dir;
     if (agentDir !== undefined) modelsJsonHash = modelsJsonSha256(agentDir);
@@ -544,6 +614,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       fullDiffText = await timed("S-1 diff", () => o.platform.getDiff(), (d) => `${d?.length ?? 0} bytes`);
       if (fullDiffText === undefined) throw new RunFailure("the platform returned no diff");
       fullParsed = parseDiff(fullDiffText);
+      changed = changeOf(fullParsed);
       skip = dependencyOnlySkip(pr, fullParsed, config.skip);
       const depsNote = skip === undefined ? dependencyLabelNote(pr, fullParsed, config.skip) : undefined;
       if (depsNote !== undefined) log(`S-1 ${depsNote}`);
@@ -642,13 +713,12 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       ),
     ].sort();
     // R-9 for R-10: guards of every level, merged so that each holds; recorded, acted on by nothing yet.
-    const guardSet = loadGuards(knowledge);
-    const guardMatches = matchGuards(guardSet, {
+    const guardMatches = matchGuards(guardSet!, {
       repo: pr.repo,
       author: pr.author.login,
       paths: [...new Set(fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined))],
     });
-    if (guardSet.guards.length > 0) log(`S-2 guards ${guardSet.guards.length}, matching ${guardMatches.length}${guardSet.errors.length > 0 ? `, unreadable files ${guardSet.errors.map((e) => e.source).join(", ")}` : ""}`);
+    if (guardSet!.guards.length > 0) log(`S-2 guards ${guardSet!.guards.length}, matching ${guardMatches.length}${guardSet!.errors.length > 0 ? `, unreadable files ${guardSet!.errors.map((e) => e.source).join(", ")}` : ""}`);
     const chunks: Chunk[] = det.patches.length === 0 ? [] : chunkByDirectory(det.patches, config.limits.chunkPatchLines);
     stage("02-deterministic.json", {
       scope,
@@ -667,8 +737,8 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       softSkips: det.softSkips,
       knowledgeEditedByPr,
       guards: {
-        count: guardSet.guards.length,
-        errors: guardSet.errors,
+        count: guardSet!.guards.length,
+        errors: guardSet!.errors,
         matching: guardMatches.map((m) => ({ id: m.guard.id, level: m.guard.level, source: m.guard.source, why: m.why })),
       },
       chunks: chunks.map((c) => ({ name: c.name, dirs: c.dirs, files: c.files.map((f) => f.path), lines: c.lines })),
@@ -892,6 +962,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       rechecks.push({ ...base, status: r.status, by: "model", detail: r.detail });
     }
     stage("05-verify.json", { findings, rechecks });
+    botOpenThreads = rechecks.filter((r) => r.status !== "fixed").length;
     log(`S-5 verify ok live=${findings.filter(isLive).length} refuted=${findings.filter((f) => f.status === "refuted").length} rechecks=${rechecks.length}`);
 
     // ---- S-6 reconcile ----------------------------------------------------
@@ -1071,6 +1142,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         knowledgeFiles: knowledge === undefined ? [] : knowledgeFileList(knowledge),
         steps,
         result,
+        ...(autoMerge === undefined ? {} : { autoMerge }),
       },
     };
   }
