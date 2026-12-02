@@ -28,7 +28,7 @@ after(() => {
 let n = 0;
 
 test("the safe pattern subset: what grep -E, ripgrep and JavaScript read alike", () => {
-  for (const ok of ["\\.items\\[[a-z]+\\] =", "^func [A-Z]", "(foo|bar)baz?", "a{2,3}", "x\\$y", "panic\\(\"", "`raw`"]) assert.equal(unsafePattern(ok), undefined, ok);
+  for (const ok of ["\\.items\\[[a-z]+\\] =", "^func [A-Z]", "(foo|bar)baz?", "a{2,3}", "x\\$y", "panic\\(\"", "`raw`", "a\\+?", "[+?]+", "x+ ?y", "(a?)?"]) assert.equal(unsafePattern(ok), undefined, ok);
   for (const [bad, why] of [
     ["\\d+", /only escaped punctuation/],
     ["[\\[]", /inside \[\.\.\.\]/],
@@ -39,6 +39,12 @@ test("the safe pattern subset: what grep -E, ripgrep and JavaScript read alike",
     ["(a", /not a valid pattern/],
     ["[a-z", /unclosed/],
     ["", /1 to 200/],
+    // Lazy in ripgrep and JavaScript, (X+)? in grep -E: a?? matches every line there.
+    ["a+?b", /quantifier after a quantifier/],
+    ["a*?", /quantifier after a quantifier/],
+    ["a??", /quantifier after a quantifier/],
+    ["a{2,3}?", /quantifier after a quantifier/],
+    ["(ab)+?", /quantifier after a quantifier/],
   ] as const) {
     assert.match(unsafePattern(bad)!, why, bad);
   }

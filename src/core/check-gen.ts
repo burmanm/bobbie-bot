@@ -9,8 +9,9 @@
  * JavaScript RegExp agree is accepted, so the check means what the detector
  * meant and the in-process evaluation here matches the script: literal
  * characters, `.`, `[...]` without backslashes or POSIX classes, `^ $ * + ?
- * | ( ) { }`, and a backslash only before one of `. [ ] ( ) { } * + ? | ^ $ /
- * \`. No single quote, which delimits it in the script, and no control
+ * | ( ) { }` with no quantifier right after another (`+?` is lazy in ripgrep
+ * and JavaScript but `(X+)?` in grep -E), and a backslash only before one of
+ * `. [ ] ( ) { } * + ? | ^ $ / \`. No single quote, which delimits it in the script, and no control
  * character. Anything else is refused, never rewritten.
  *
  * Layout in the repository, under `.review/checks/<id>/` (a dot directory,
@@ -41,6 +42,9 @@ const PLAIN = /^[A-Za-z0-9 _.,:;=!<>(){}[\]^$*+?|/"&%#@~`-]$/;
 export function unsafePattern(p: string): string | undefined {
   if (p.length === 0 || p.length > 200) return "the pattern must have 1 to 200 characters";
   let inBracket = false;
+  // The last token was a quantifier (`*`, `+`, `?`, `{n,m}`). Another right after it is lazy in
+  // ripgrep and JavaScript (`+?`) or an error there, but `(X+)?` in grep -E: refused.
+  let afterQuantifier = false;
   for (let i = 0; i < p.length; i++) {
     const c = p[i]!;
     if (c === "\\") {
@@ -48,9 +52,20 @@ export function unsafePattern(p: string): string | undefined {
       const n = p[i + 1];
       if (n === undefined || !ESCAPABLE.has(n)) return `\\${n ?? ""} is not in the safe subset (only escaped punctuation)`;
       i++;
+      afterQuantifier = false;
       continue;
     }
     if (!PLAIN.test(c)) return `${JSON.stringify(c)} is not in the safe subset`;
+    if (!inBracket) {
+      const interval = c === "{" ? /^\{\d+(,\d*)?\}/.exec(p.slice(i)) : null;
+      if (c === "*" || c === "+" || c === "?" || interval !== null) {
+        if (afterQuantifier) return "a quantifier after a quantifier (lazy in ripgrep and JavaScript, not in grep -E)";
+        afterQuantifier = true;
+        if (interval !== null) i += interval[0].length - 1;
+        continue;
+      }
+      afterQuantifier = false;
+    }
     if (inBracket && c === "[" && p[i + 1] === ":") return "POSIX classes [:...:] are not in the safe subset";
     if (c === "[" && !inBracket && (p[i + 1] === "]" || p.slice(i + 1, i + 3) === "^]")) return "a ] first in [...] means different things to grep -E and to JavaScript";
     if (c === "[" && !inBracket) inBracket = true;
