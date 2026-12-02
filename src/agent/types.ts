@@ -11,6 +11,7 @@
 import type { Static, TSchema } from "typebox";
 import type { OutputTool, QueryTool, ReadToolName } from "../../pi-review/extension/index.ts";
 import type { ProviderRequestSummary } from "./request-summary.ts";
+import type { AgentUsage, UsageSources } from "../core/run-record.ts";
 
 export type { OutputTool, ProviderRequestSummary, QueryTool, ReadToolName };
 
@@ -181,6 +182,10 @@ export interface StepUsage {
    */
   usageComplete: boolean;
   wallMs: number;
+  /** ACP steps (R-7 step 2): where tokens, cost and model came from. */
+  sources?: UsageSources;
+  /** ACP steps with a usage post-processor: what it read from the agent's own records, cost in the agent's unit (Q-27). */
+  agent?: AgentUsage;
 }
 
 export interface AgentStepResult<T extends OutputTool = OutputTool> {

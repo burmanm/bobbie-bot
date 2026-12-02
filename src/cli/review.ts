@@ -15,6 +15,7 @@ import { PreparedSnapshots, preparedModcache } from "../ci/snapshot.ts";
 // Types only from agent/ and pipeline/index.ts: both load pi, which the CI
 // commands never need (F-7). The review imports them when it runs.
 import type { AcpAgentConfig, AgentStep, Script, ThinkingLevel } from "../agent/index.ts";
+import { parseAcpUsageConfig } from "../agent/acp/usage.ts";
 import { THINKING_LEVELS } from "../agent/types.ts";
 import {
   defaultModcache,
@@ -254,9 +255,17 @@ function readAcpAgents(configFile: string | undefined, defs: string[] | undefine
         (env !== undefined && (typeof env !== "object" || env === null || !Object.values(env).every((v) => typeof v === "string"))) ||
         (a.model !== undefined && typeof a.model !== "string")
       ) {
-        throw new UsageError(`--acp-config: agent "${name}" needs a name of letters, digits, ".", "_", "-", a "command" string, and optional "args" (strings), "env" (string values), "model" (string)`);
+        throw new UsageError(`--acp-config: agent "${name}" needs a name of letters, digits, ".", "_", "-", a "command" string, and optional "args" (strings), "env" (string values), "model" (string), "usage" (a usage reader)`);
       }
-      agents[name] = { command: a.command, ...(a.args ? { args: a.args } : {}), ...(a.env ? { env: a.env } : {}), ...(a.model ? { model: a.model } : {}) };
+      const usage = parseAcpUsageConfig((a as { usage?: unknown }).usage);
+      if (typeof usage === "string") throw new UsageError(`--acp-config: agent "${name}": ${usage}`);
+      agents[name] = {
+        command: a.command,
+        ...(a.args ? { args: a.args } : {}),
+        ...(a.env ? { env: a.env } : {}),
+        ...(a.model ? { model: a.model } : {}),
+        ...(usage === undefined ? {} : { usage }),
+      };
     }
   }
   for (const def of defs ?? []) {

@@ -486,6 +486,9 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         costUsd: result.usage.costUsd,
         costIsBilled: result.usage.costIsBilled,
         wallMs: result.usage.wallMs,
+        // R-7 step 2: ACP figures' sources and a post-processor's reading, numbers and ids only.
+        ...(result.usage.sources === undefined ? {} : { sources: result.usage.sources }),
+        ...(result.usage.agent === undefined ? {} : { agent: result.usage.agent }),
       },
       usageComplete: result.usage.usageComplete,
       rejectedCalls: result.rejectedCalls.map((r) => ({ tool: r.tool, reason: `${r.kind}: ${r.reason}` })),

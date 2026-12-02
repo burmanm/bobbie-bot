@@ -349,6 +349,19 @@ census reports it once there are.
   `usageComplete: false`, and nothing but the parsed numbers reaches the
   record. Where bob keeps them is in Q-21.
 
+  As built (R-7 step 2, `src/agent/acp/usage.ts`): the ACP agent
+  definition's `"usage": "bob"` names the post-processor. After the
+  session ends it reads bob's `tasks` row whose `env.workspace` is the
+  step's working directory (falling back to the `messages`' spends), with
+  `node:sqlite`, read-only, and records `usage.agent` (status, cost in
+  `bob-cost`, `billed: false`, largest `contextTokens`) and
+  `usage.sources` (tokens, cost, model: `acp`, `configured`,
+  `post-processor` or `none`). bob's model id fills the served model only
+  when ACP named none. The shape was confirmed on this machine's bob store
+  from earlier bot runs (cost = sum of message spends, `contextTokens` the
+  largest context), so the two paid dry runs were not needed
+  ([Q-93](#open), [Q-94](#open)).
+
 Each item that changes reviews is built off by default; turning it on is
 the eval-gated part, and needs a real corpus (R-3's status). In order, each
 step one change that passes typecheck and tests:
@@ -731,3 +744,5 @@ until the owner decides otherwise.
 | Q-90 | Where do the harvest-health gauges come from, with no clock in the store ([O-5](10-metrics.md#as-built-r-7-step-1))? | **As built:** only from `harvest --metrics-out`, from that run's own times; `review-bot metrics` alone writes none. With them the file changes on every harvest, so the reports repository gets a commit per harvest. "Last success" is written only when this run succeeded, since the store keeps no earlier one |
 | Q-91 | How exact is the OpenMetrics file to O-5's counts? | **As built:** `status` has 8 values (24 with `tag`, O-5 says 27); per-run series count gate records too; no timestamps and no `_created` samples, so a scraper's time is the sample time and Prometheus cannot tell a rewrite from a reset ([O-5](10-metrics.md#as-built-r-7-step-1)) |
 | Q-92 | Should the harvest workflow push OTLP, not only write the file? | **As built:** no. The push is `review-bot metrics --otlp` (https only, headers from `OTEL_EXPORTER_OTLP_HEADERS`); the action and workflows only write the file, so no receiver credential enters a workflow until an owner adds one ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected) point 4) |
+| Q-93 | Once bob's records are read, is the step's usage complete, and does its cost count anywhere? | **As built:** no. The cost stays in `usage.agent` in bob's own unit (`bob-cost`), `billed: false`; `costUsd` stays 0 and `usageComplete` false, so reports, metrics and the spend cap ignore it until Q-27 says the unit is billed USD. `contextTokens` (the largest context) is recorded beside it, not as input tokens ([R-7](#r-7--scale-out-each-item-eval-gated) step 2) |
+| Q-94 | When does the usage post-processor run, and which records are the step's? | **As built:** after every ACP step whose definition names one, unless the agent reported both a cost and a model over ACP; the step's session is every `tasks` row whose `env.workspace` is that step's own `acp-workspace-*` directory, so concurrent sessions do not mix. Whether a CI container's `HOME` keeps bob's store until the step ends is still Q-21's open part |

@@ -928,7 +928,13 @@ in the action too:
   without GitHub tokens.
 - **Set the models to `acp/<name>`** in the `models` input.
 - **Leave the spend cap aside.** An agent that reports no cost is not
-  counted, so use the review step's time limit instead.
+  counted, so use the review step's time limit instead. For bob, add
+  `"usage": "bob"` to its definition: the record then carries bob's own
+  cost estimate per step, read from its store after the step, in its own
+  unit and never as billed dollars
+  ([running-dry-run.md](running-dry-run.md#using-an-acp-agent-instead-of-openrouter)).
+  The store lives under the agent's `HOME` in the review container, so
+  give it a `HOME` that lasts until the step ends.
 
 ## Central rules
 

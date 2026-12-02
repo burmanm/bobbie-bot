@@ -33,6 +33,7 @@ import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
 import type { AcpAgentConfig, ThinkingLevel } from "../agent/index.ts";
 import { THINKING_LEVELS } from "../agent/types.ts";
+import { parseAcpUsageConfig } from "../agent/acp/usage.ts";
 import { parseRulesRef } from "../core/index.ts";
 import { parseDuration, parseModelSpec, PIPELINE_ROLES, type PipelineRole, UNVERIFIED_POLICIES, type UnverifiedPolicy } from "../pipeline/agent-settings.ts";
 
@@ -51,6 +52,8 @@ export const AcpAgentSchema = Type.Object(
     args: Type.Optional(Type.Array(Type.String())),
     env: Type.Optional(Type.Record(Type.String(), Type.String())),
     model: Type.Optional(NonEmpty),
+    /** R-7 step 2: a usage post-processor, as in acp.json. */
+    usage: Type.Optional(Type.Union([Type.String(), Type.Object({ from: Type.String(), db: Type.Optional(Type.String()) }, { additionalProperties: false })])),
   },
   { additionalProperties: false },
 );
@@ -143,6 +146,13 @@ export function parseVariants(text: string, baseDir: string): Variant[] {
       problems.push(`${at}: give models.reviewer, an agentDir whose settings name the models, or scripts (P-4: no default model)`);
     }
     for (const name of Object.keys(v.acpAgents ?? {})) if (!AGENT_NAME_RE.test(name)) problems.push(`${at}/acpAgents: invalid agent name ${JSON.stringify(name)}`);
+    const acpAgents: Record<string, AcpAgentConfig> = {};
+    for (const [name, a] of Object.entries(v.acpAgents ?? {})) {
+      const { usage: rawUsage, ...rest } = a;
+      const usage = parseAcpUsageConfig(rawUsage);
+      if (typeof usage === "string") problems.push(`${at}/acpAgents/${name}/usage: ${usage}`);
+      acpAgents[name] = { ...rest, ...(usage === undefined || typeof usage === "string" ? {} : { usage }) };
+    }
     for (const repo of Object.keys(v.knowledge ?? {})) if (!REPO_RE.test(repo)) problems.push(`${at}/knowledge: ${JSON.stringify(repo)} is not owner/name`);
     if (v.rules?.ref !== undefined) {
       try {
@@ -170,7 +180,7 @@ export function parseVariants(text: string, baseDir: string): Variant[] {
       thinking: { ...v.thinking },
       providers: { ...v.providers },
       ...(v.agentDir === undefined ? {} : { agentDir: path(v.agentDir) }),
-      acpAgents: { ...v.acpAgents },
+      acpAgents,
       ...(v.methodDir === undefined ? {} : { methodDir: path(v.methodDir) }),
       knowledge,
       ...(v.rules === undefined ? {} : { rules: { dir: path(v.rules.dir), ...(v.rules.ref === undefined ? {} : { ref: v.rules.ref }) } }),
