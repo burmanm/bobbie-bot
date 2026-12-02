@@ -313,6 +313,10 @@ test("R-10 shadow: change requests, people's threads, pushes and a revert after 
   const m = prMetrics(shadowInput({ events, threads }));
   assert.deepEqual(m.autoMerge!.followed, { changesRequested: 1, peopleThreads: 1, pushes: 1, reverted: true });
   assert.equal(m.autoMerge!.clean, false);
+  // A revert event dated before the verdict is not "followed" (Q-77).
+  const early = prMetrics(shadowInput({ events: [{ kind: "reverted", at: at("10:30"), by: 9 }, { kind: "merged", at: at("19:00") }] }));
+  assert.equal(early.autoMerge!.followed!.reverted, false);
+  assert.equal(early.autoMerge!.clean, true);
 });
 
 test("R-10 shadow: no verdict, no field; verdicts never eligible, no first", () => {

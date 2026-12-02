@@ -371,7 +371,7 @@ export function prMetrics(i: PrMetricsInput): PrMetrics {
         changesRequested: events.filter((e) => e.kind === "review" && isPerson(e.author) && e.author.login !== tl.author && e.state === "CHANGES_REQUESTED" && ms(e.at) > t).length,
         peopleThreads: i.threads.filter((x) => x.comments[0] !== undefined && isPerson(x.comments[0].author) && ms(x.comments[0].createdAt) > t).length,
         pushes: new Set(pushTimes(t, first.run.headSha)).size,
-        reverted: events.some((e) => e.kind === "reverted"),
+        reverted: events.some((e) => e.kind === "reverted" && ms(e.at) > t),
       };
       autoMerge.first = { at, headSha: first.run.headSha, rule: v.rule?.id ?? "", level: v.rule?.level ?? "", mode: v.rule?.mode ?? "shadow" };
       autoMerge.followed = followed;
