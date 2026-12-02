@@ -218,6 +218,11 @@ inputs:
       harvest: the label that hands a PR to people, for the metrics timings
       (Q-18); default review/human
     default: ""
+  metrics:
+    description: >-
+      harvest: "true" also writes the O-5 Prometheus series as an OpenMetrics
+      file in the store, .metrics/<name>.prom (R-7, Q-26)
+    default: ""
   repos:
     description: >-
       harvest, learn, learn-propose: the repositories to harvest or learn from (owner/name,
@@ -344,5 +349,6 @@ runs:
         RB_WORKFLOW: ${{ inputs.workflow }}
         RB_REPOS: ${{ inputs.repos }}
         RB_HUMAN_LABEL: ${{ inputs.human-label }}
+        RB_METRICS: ${{ inputs.metrics }}
         RB_WORK_DIR: ${{ inputs.work-dir }}
       run: '"$GITHUB_ACTION_PATH/run.sh" run'

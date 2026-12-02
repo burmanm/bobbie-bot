@@ -552,6 +552,33 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### Prometheus series (R-7)
+
+`review-bot metrics` writes the O-5 series
+([10-metrics.md](plan/10-metrics.md#o-5--prometheus-series)) from the
+store alone, as an OpenMetrics text file: runs, steps, cost, tokens,
+findings by status, per-PR outcomes, missed findings, rounds and timings,
+labelled by repository and reviewer, never by PR, person or path.
+
+```bash
+node src/cli/main.ts metrics --store ~/review-store --out metrics/main.prom
+GH_TOKEN=$(gh auth token) node src/cli/main.ts harvest --store ~/review-store --repo o/r --metrics-out ~/review-store/.metrics/main.prom
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20$TOKEN" node src/cli/main.ts metrics --store ~/review-store --out m.prom --otlp https://prometheus.example/api/v1/otlp/v1/metrics --instance o/reports
+```
+
+- In the harvest workflows, set the variable `REVIEW_BOT_METRICS` to
+  `true`: the action writes `.metrics/<name>.prom` in the store after the
+  harvest, with that run's harvest-health gauges, and the workflow commits
+  it with the store. Anything that reads the reports repository can serve
+  or collect the file. With the gauges the file changes on every harvest.
+- The same store gives the same file; an unchanged file is not rewritten.
+- `--otlp` also pushes the series as OTLP/HTTP JSON, for example to
+  Prometheus started with `--web.enable-otlp-receiver`. https only (http
+  for localhost); credentials go in `OTEL_EXPORTER_OTLP_HEADERS`, never in
+  the URL. The workflows do not push: add the step and its secret yourself
+  if you want it. A failed push exits 1; the next export sends everything
+  again.
+
 ### The learn report
 
 `review-bot learn report` is the learn job's deterministic part (L-4 steps

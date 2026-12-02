@@ -13,6 +13,8 @@
  *                                           outcomes into the store (A-7)
  *   review-bot report --store <dir>         the Loop A report from the
  *                                           store alone (E-3)
+ *   review-bot metrics --store <dir>        the O-5 series as OpenMetrics
+ *                                           text, optionally OTLP (O-2)
  *   review-bot learn report|draft|validate|propose|publish|checks
  *                                           the learn job (L-4): clusters,
  *                                           drafts, replay, report issue
@@ -37,6 +39,7 @@ import { HARVEST_USAGE, runHarvestCommand } from "./harvest.ts";
 import { LAUNCH_USAGE, runLaunch } from "./launch.ts";
 import { LEARN_USAGE, runLearnCommand } from "./learn.ts";
 import { LEARN_CHECKS_USAGE } from "./learn-checks.ts";
+import { METRICS_USAGE, runMetricsCommand } from "./metrics.ts";
 import { REPORT_USAGE, runReportCommand } from "./report.ts";
 import { type Io, type LiveDeps, REVIEW_OPTIONS_USAGE, runReviewCommand } from "./review.ts";
 import { runSetupCommand, SETUP_USAGE } from "./setup.ts";
@@ -58,6 +61,7 @@ ${LAUNCH_USAGE}
 ${SETUP_USAGE}
 ${HARVEST_USAGE}
 ${REPORT_USAGE}
+${METRICS_USAGE}
 ${LEARN_USAGE}${LEARN_CHECKS_USAGE}
 ${EVAL_USAGE}
 ${CI_USAGE}`;
@@ -76,6 +80,7 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if ((CI_COMMANDS as readonly string[]).includes(command)) return runCi(command as CiCommand, rest, io);
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
+  if (command === "metrics") return runMetricsCommand(rest, io);
   if (command === "learn") {
     // validate replays PRs through the pipeline, checks reads trees with git: the same git guard as eval (C-3a).
     if (rest[0] === "validate" || rest[0] === "checks") requireExplicitBareRepository(process.env);

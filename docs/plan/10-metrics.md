@@ -196,7 +196,8 @@ inputs and an optional export at the end.**
    retried on the next harvest, and the metrics can be rebuilt from the
    store at any time. The series, their names and labels are in
    [O-5](#o-5--prometheus-series); which delivery comes first is
-   [Q-26](07-roadmap.md#open).
+   [Q-26](07-roadmap.md#open). As built (R-7 step 1): an OpenMetrics file
+   and an OTLP/HTTP push, both from the store ([O-5 "As built"](#as-built-r-7-step-1)).
 
 Retention: run records older than artifact retention survive only in the
 store, so a harvest gap longer than 90 days loses per-run detail (not the
@@ -446,3 +447,32 @@ From the Prometheus OTLP receiver (`--web.enable-otlp-receiver`,
 Prometheus' own advice for batch jobs is the Pushgateway; a file in the
 store needs no credential at all. [Q-26](07-roadmap.md#open) picks the
 first.
+
+### As built (R-7 step 1)
+
+`src/core/metrics-export.ts` (pure), `src/metrics/sink.ts`,
+`review-bot metrics`. The families above are computed from the store's run
+records, per-PR metrics records and outcomes, and rendered two ways:
+
+- **OpenMetrics text** (Q-26's first delivery): `review-bot metrics --store
+  <dir> [--out <file>]`, or `harvest --metrics-out <file>` right after the
+  store write, or the action's `metrics: true`, which writes
+  `.metrics/<name>.prom` inside the store (a GitHub owner cannot start with
+  a dot). No timestamps and no `_created` samples; the same store gives the
+  same bytes, and an unchanged file is not rewritten.
+- **OTLP/HTTP JSON**: `review-bot metrics --otlp <https URL>`, headers from
+  `OTEL_EXPORTER_OTLP_HEADERS`. Cumulative, monotonic sums for counters,
+  explicit-bucket histograms with the bounds above, start time the earliest
+  stored record's, time the export's. A failed or partly rejected push exits
+  1 and changes nothing in the store. The action does not push: that needs
+  the receiver's credential in the harvest workflow ([Q-92](07-roadmap.md#open)).
+- **Choices**: `status` has 8 values (the 7 statuses with `refuted` split),
+  so 24 combinations with `tag`, not 27. A run's `result` and the PR
+  series follow the per-PR record's definitions. A model id outside
+  letters, digits and `._:/@+-` is `invalid`; a step with none, or a PR
+  with no method hash, is `unknown`. Each of the three label spaces (a
+  step's model, a PR's model key, a PR's method) is capped on its own.
+  Harvest-health gauges need the harvest run's own times, which the store
+  does not keep: they are written only by `harvest --metrics-out`, and
+  then the file changes on every harvest ([Q-90](07-roadmap.md#open),
+  [Q-91](07-roadmap.md#open)).
