@@ -52,9 +52,10 @@ on:
   # Waiting for CI (C-9), opt-in with ci.require in .review/review-bot.yaml.
   # These re-run the gate for PRs whose ai-review/<name> check is queued;
   # without a waiting PR they find nothing to do. The workflow list can be
-  # narrowed to the repository's CI workflows; it must not match this one.
+  # narrowed to the repository's CI workflows; it must not match this one,
+  # nor a second reviewer's (review-bot-<name>, R-7).
   workflow_run:
-    workflows: ["**", "!review-bot"]
+    workflows: ["**", "!review-bot", "!review-bot-*"]
     types: [completed]
   status: # CI that reports commit statuses from outside Actions
   schedule:

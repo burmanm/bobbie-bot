@@ -936,6 +936,34 @@ in the action too:
   The store lives under the agent's `HOME` in the review container, so
   give it a `HOME` that lasts until the step ends.
 
+## A second reviewer: the security pass (R-7)
+
+`workflows/review-bot-security.yml` is the reference workflow with the
+reviewer's name fixed to `security`: its own check run
+`ai-review/security`, its own markers, run records and store, so its
+threads, rounds and outcomes never mix with the main reviewer's. It is
+generated from `review-bot.yml` (`node src/ci/reviewer-workflow.ts security`;
+any lower-case name works) and is off by default:
+
+1. Vendor it as `.github/workflows/review-bot-security.yml` and pin the
+   action as for the main workflow.
+2. Write `.review/reviewer-security.md` on the default branch: what this
+   reviewer looks for in this repository. Without it every run is skipped
+   as not onboarded for `ai-review/security`. The repository's other
+   knowledge still applies; the file says what this reviewer adds.
+3. Set the variable `REVIEW_BOT_SECURITY` to `true`.
+4. Optionally give it its own models, thinking, providers, agent
+   directory, spend cap or job limit: `REVIEW_BOT_SECURITY_MODELS`,
+   `_THINKING`, `_PROVIDERS`, `_AGENT_DIR`, `_MAX_COST_USD`,
+   `_TIMEOUT_MINUTES`. Unset, it uses the main reviewer's.
+
+The second reviewer sees the main reviewer's comments as anyone else's: it
+is told not to repeat them, and a Nit on a line the other already commented
+on is not posted. Its Important threads block merging through conversation
+resolution like the main reviewer's. Harvest it separately, with
+`--name security --workflow .github/workflows/review-bot-security.yml`
+(the harvest workflows' `REVIEW_BOT_NAME` and `REVIEW_BOT_REVIEW_WORKFLOW`).
+
 ## Central rules
 
 Rules kept outside the reviewed repository (R-9): one rules repository per

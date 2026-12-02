@@ -57,6 +57,8 @@ interface RunOpts {
   rules?: RulesInput;
   /** The agent directory's settings.json text (F-7), for settings a test needs. */
   settings?: string;
+  /** Reviewer name, `ai-review/<name>` (R-7 step 3). */
+  name?: string;
 }
 
 async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: DryRunPlatform; calls: string[]; logs: string[] }> {
@@ -72,6 +74,7 @@ async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: Dry
     runsDir: join(work, "runs"),
     log: (l) => logs.push(l),
     ...(o.waiting === undefined ? {} : { waiting: o.waiting }),
+    ...(o.name === undefined ? {} : { name: o.name }),
     ...(o.rules === undefined ? {} : { rules: o.rules }),
     ...(o.settings === undefined ? {} : { agent: { dir: mkdtempSync(join(work, "agent-")), settings: parseAgentSettings(o.settings) } }),
   });
@@ -635,6 +638,50 @@ describe("refuted finding (S-5)", () => {
     assert.ok(!calls.includes("verifier"));
     assert.match(platform.output.review!.body, /no verifier model is configured/);
     assert.ok(platform.output.review!.comments.every((c) => !c.body.startsWith("**Important.**") || c.body.includes("_Unverified:")));
+  });
+});
+
+describe("a second reviewer, ai-review/security (R-7 step 3, RP layer 4)", () => {
+  test("without .review/reviewer-security.md on the base branch it is skipped as not onboarded, and no model runs", async () => {
+    const { result, platform, calls } = await run({ script: basicScript(), name: "security" });
+    assert.equal(result.conclusion, "skipped");
+    assert.match(result.checkSummary, /no \.review\/reviewer-security\.md on the base branch, so it is not onboarded for ai-review\/security/);
+    assert.equal(platform.output.check_run!.name, "ai-review/security");
+    assert.deepEqual(calls, []);
+    assert.equal(readRecord(result).run.result.skipKind, "not-onboarded");
+  });
+
+  test("with its focus file: its own check and markers, the focus in context.md, the main reviewer's comments are someone else's", async () => {
+    const dir = copyFixture("basic");
+    writeFileSync(join(dir, "base", ".review", "reviewer-security.md"), "# Security focus\n\nUntrusted input reaching a shell or a file path.\n", { flag: "w" });
+    const mainSummary: PrComment = {
+      id: "900",
+      kind: "review",
+      author: { login: "github-actions[bot]", type: "Bot" },
+      recordedBy: "ai-review/main",
+      body: `Automated review, round 1.\n\n${encodeMarker({ kind: "summary", bot: "ai-review/main", run: "r1", sha: HEAD, fingerprintVersion: 1 })}\n`,
+    };
+    const { result, platform } = await run({ dir, script: basicScript(), name: "security", reader: (f) => withComments(f, [mainSummary]) });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    assert.equal(platform.output.check_run!.name, "ai-review/security");
+    const record = readRecord(result);
+    assert.equal(record.run.round, 1, "the main reviewer's summary is not this reviewer's state");
+    assert.ok(record.run.knowledgeFiles.includes("base:.review/reviewer-security.md"));
+    const context = readFileSync(join(result.runDir!, "inputs", "context.md"), "utf8");
+    assert.match(context, /## Your focus as `ai-review\/security`/);
+    assert.match(context, /<knowledge-file path="\.review\/reviewer-security\.md" applies-to="this reviewer">\n# Security focus/);
+    const markers = decodeMarkers(platform.output.review!.body);
+    assert.equal(markers[0]!.bot, "ai-review/security");
+    for (const c of platform.output.review!.comments) assert.ok(c.body.includes("bot=ai-review/security"));
+  });
+
+  test("the main reviewer ignores a focus file meant for another", async () => {
+    const dir = copyFixture("basic");
+    writeFileSync(join(dir, "base", ".review", "reviewer-security.md"), "# Security focus\n", { flag: "w" });
+    const { result } = await run({ dir, script: basicScript() });
+    const context = readFileSync(join(result.runDir!, "inputs", "context.md"), "utf8");
+    assert.ok(!context.includes("Your focus as"));
+    assert.ok(!readRecord(result).run.knowledgeFiles.includes("base:.review/reviewer-security.md"));
   });
 });
 

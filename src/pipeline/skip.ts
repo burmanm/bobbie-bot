@@ -94,10 +94,17 @@ const short = (sha: string) => sha.slice(0, 7);
 export function skipBeforeDiff(
   pr: PullRequestInfo,
   config: SkipConfig,
-  facts: { hasReviewMd: boolean; lastReviewedSha?: string | undefined },
+  facts: { hasReviewMd: boolean; lastReviewedSha?: string | undefined; reviewer?: { name: string; focusPath: string; hasFocus: boolean } },
 ): SkipDecision | undefined {
   if (!facts.hasReviewMd) {
     return { kind: "not-onboarded", reason: "the repository has no REVIEW.md on the base branch, so it is not onboarded for automated review (A-5)" };
+  }
+  if (facts.reviewer !== undefined && !facts.reviewer.hasFocus) {
+    // R-7 step 3: a second reviewer reviews only what its focus file says.
+    return {
+      kind: "not-onboarded",
+      reason: `the repository has no ${facts.reviewer.focusPath} on the base branch, so it is not onboarded for ai-review/${facts.reviewer.name} (A-5)`,
+    };
   }
   if (pr.draft && config.draft) return { kind: "draft", reason: "the pull request is a draft" };
   const optOut = labelIn(pr, config.optOutLabels);
