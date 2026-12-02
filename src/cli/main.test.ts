@@ -176,8 +176,9 @@ test("an ACP agent defined only in settings.json reviews, and its usage post-pro
   const record = runs.map((f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return undefined; } }).find((r) => r?.run?.steps?.some((s: { configuredModel: string }) => s.configuredModel === "acp/bob"));
   const step = record.run.steps.find((s: { configuredModel: string }) => s.configuredModel === "acp/bob");
   assert.deepEqual(step.servedModels, ["premium-ide"]);
-  assert.deepEqual(step.usage.agent, { reader: "bob", status: "ok", billed: false, cost: 0.289056, unit: "bob-cost", contextTokens: 17333 });
+  assert.deepEqual(step.usage.agent, { reader: "bob", status: "ok", billed: false, cost: 0.289056, unit: "usd", contextTokens: 17333 });
   assert.deepEqual(step.usage.sources, { tokens: "none", cost: "post-processor", model: "post-processor" });
+  assert.equal(step.usage.costUsd, 0.289056, "bob's cost counts as US dollars (Q-27)");
   assert.equal(step.usageComplete, false);
 });
 

@@ -34,8 +34,8 @@ export type UsageSources = Static<typeof UsageSources>;
 
 /**
  * An ACP usage post-processor's figures (R-7 step 2, Q-21, Q-27). `cost` is
- * in the agent's own `unit` and is an estimate: it is never added to
- * `costUsd` or to dollar totals until the unit is known to be billed USD.
+ * in `unit` and is an estimate, never the billed amount. When `unit` is
+ * `usd` (bob's, by Q-27) the step's `costUsd` is the same figure.
  */
 export const AgentUsage = Type.Object(
   {

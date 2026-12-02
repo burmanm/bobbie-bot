@@ -184,7 +184,7 @@ export interface StepUsage {
   wallMs: number;
   /** ACP steps (R-7 step 2): where tokens, cost and model came from. */
   sources?: UsageSources;
-  /** ACP steps with a usage post-processor: what it read from the agent's own records, cost in the agent's unit (Q-27). */
+  /** ACP steps with a usage post-processor: what it read from the agent's own records, cost in `unit`, `usd` for bob (Q-27). */
   agent?: AgentUsage;
 }
 

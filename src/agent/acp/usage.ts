@@ -13,8 +13,8 @@
  * message's `data._meta.spend` `{cost, contextTokens}`, whose costs sum to
  * the task's. There is no input/output token split, and `contextTokens` is
  * the largest context the session reached, not a token count to add up.
- * The unit of `cost` is not known (Q-27), so it is an estimate in bob's own
- * unit: never US dollars, never billed.
+ * bob bills in its own credits; by the owner's answer to Q-27 (2026-12-02)
+ * its `cost` is taken as US dollars. It is still not the billed amount.
  *
  * Read with `node:sqlite`, read-only. Only numbers and a model id leave
  * this module; nothing of the rows' text does (A-6: the record can be
@@ -40,7 +40,7 @@ export type UsageReadStatus = (typeof USAGE_READ_STATUSES)[number];
 
 export interface AcpUsageReading {
   status: UsageReadStatus;
-  /** The session's cost in the agent's own unit; an estimate. */
+  /** The session's cost in `unit`; an estimate, not the billed amount. */
   cost?: number;
   /** The unit `cost` is in. */
   unit?: string;
@@ -52,7 +52,8 @@ export interface AcpUsageReading {
 
 /** A model id as the record may hold it: no free text (A-6, O-5). */
 const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
-const BOB_COST_UNIT = "bob-cost";
+/** Q-27: bob's cost is taken as US dollars. */
+const BOB_COST_UNIT = "usd";
 
 /** Parse the definition's `usage` value; undefined when absent, a message when invalid. */
 export function parseAcpUsageConfig(v: unknown): AcpUsageConfig | undefined | string {

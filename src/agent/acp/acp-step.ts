@@ -503,8 +503,10 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
   /**
    * R-7 step 2: the agent has exited; fill from its own records what it did
    * not report over ACP, and say where each figure came from. A reported
-   * figure is never replaced, and the agent's cost stays in its own unit,
-   * outside `costUsd` (Q-27), so the step's usage stays incomplete.
+   * figure is never replaced. A cost in US dollars (bob's, by Q-27) becomes
+   * the step's `costUsd`, so it counts toward the run's spend cap and dollar
+   * totals; it is an estimate (`costIsBilled` stays false), and with no
+   * token counts the step's usage stays incomplete.
    */
   async function postProcessUsage(): Promise<void> {
     const sources: UsageSources = {
@@ -519,6 +521,7 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
         recorded.cost = reading.cost;
         recorded.unit = reading.unit;
         sources.cost = "post-processor";
+        if (reading.unit === "usd") result.usage.costUsd = reading.cost;
       }
       if (reading.contextTokens !== undefined) recorded.contextTokens = reading.contextTokens;
       if (modelSource === "none" && reading.model !== undefined) {

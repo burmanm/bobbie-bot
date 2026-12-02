@@ -339,13 +339,15 @@ over ACP (bob reports none) leaves the step's cost at 0 with
 `$HOME/.bob/db/bob.db`, the agent's `HOME`) and, right after each step,
 review-bot reads bob's SQLite store read-only for that session (matched by
 its working directory). The run record's step then has
-`usage.agent` (`cost` in bob's own unit `bob-cost`, an estimate, never
-billed; the largest `contextTokens`) and `usage.sources`, which says for
-tokens, cost and model whether they came over ACP, from configuration,
-from the post-processor, or nowhere. The model bob names fills the step's
-served model only when ACP named none. Figures the agent did report over
-ACP are never replaced. bob's cost is not added to `costUsd` or any dollar
-total until its unit is known (Q-27), so the usage stays incomplete.
+`usage.agent` (`cost` with `unit: "usd"`, an estimate, never billed; the
+largest `contextTokens`) and `usage.sources`, which says for tokens, cost
+and model whether they came over ACP, from configuration, from the
+post-processor, or nowhere. The model bob names fills the step's served
+model only when ACP named none. Figures the agent did report over ACP are
+never replaced. bob bills in its own credits; its cost is taken as US
+dollars (Q-27) and becomes the step's `costUsd`, so the spend cap and
+dollar totals count it. bob gives no token counts, so the usage stays
+incomplete.
 
 An ACP agent brings its own tools, so codemode does not apply to it: a role
 on `acp/<name>` runs without it even when `settings.json` gives the role
