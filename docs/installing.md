@@ -552,6 +552,29 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### The review console (R-8)
+
+`review-bot console` builds a read-only console of the store as static
+pages: an index of organizations and repositories; per repository every
+table of the Loop A report, the auto-merge shadow table, its PRs and every
+number of the report raw ("All numbers"); per PR its timeline, numbers,
+runs with their auto-merge verdicts, findings with their outcomes and
+missed findings. Like `report`, it reads only the store: no token, no
+network, and the same store gives the same files.
+
+```bash
+node src/cli/main.ts console --store ~/review-store --out ~/review-console
+```
+
+- `--out` must be empty or absent; it gets `index.html`,
+  `repos/<owner>/<name>/index.html`, `repos/<owner>/<name>/pr-<n>.html`
+  and `console.json` (the data the pages show).
+- Open `index.html` in a browser. The pages have no script and link only
+  to each other; text from PRs, the model and replies is escaped (H-51).
+- It shows no more than the store holds, so share it only with those who
+  may read the reports repository (C-7). The reports repository's
+  workflow builds it as an artifact ([below](#the-console-workflow)).
+
 ### The learn report
 
 `review-bot learn report` is the learn job's deterministic part (L-4 steps
