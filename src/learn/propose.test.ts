@@ -132,3 +132,49 @@ test("the PR body: the edit, evidence with thread links, the replay table; model
     .replace(/<pre><code>|<\/code><\/pre>/g, "");
   assertInert(live);
 });
+
+test("R-9: a proposal for the rules repository becomes a PR there, editing only its target, under that repository's own budget", async () => {
+  const ORG_MD = "# Organization\n\n## Don't flag\n\n- Generated code.\n";
+  const toRules = (id: string, path = "org/REVIEW.md") => validatedProposal(id, { target: { repo: "o/review-rules", path } }, {}, ORG_MD);
+  const s = await setup([toRules("0000000000a1"), toRules("0000000000a2"), toRules("0000000000a3", "repos/r/REVIEW.md"), validatedProposal("0000000000b1")]);
+  try {
+    s.gh.addRepo("o/review-rules", { "org/REVIEW.md": ORG_MD, "repos/r/REVIEW.md": ORG_MD, "README.md": "rules" });
+    // Without --rules-repo nothing goes to another repository.
+    const without = await s.run();
+    assert.deepEqual(without.opened.map((o) => o.id), ["0000000000b1"]);
+    assert.ok(without.skipped.every((x) => /not the rules repository named with --rules-repo/.test(x.reason)));
+    assert.ok(!s.gh.writes().some((w) => w.path.includes("review-rules")));
+
+    // An open learn PR in the rules repository uses one of its two slots; the reviewed repository's open PR does not.
+    s.gh.addIssue("o/review-rules", { title: "other", labels: [LEARN_LABEL], body: "x", pr: { head: "agent/review-learn/ffffffffffff", base: "main", merged: false } });
+    const r = await proposeForRepo({ client: clientFor(s.gh), store: s.store, repo: "o/r", rulesRepo: "o/review-rules", name: "main", serverUrl: "https://github.com", maxOpen: 2 });
+    assert.deepEqual(r.opened, [{ id: "0000000000a1", number: r.opened[0]!.number, repo: "o/review-rules" }]);
+    assert.deepEqual(r.waiting, ["0000000000a2", "0000000000a3"]);
+    const rules = s.gh.repos.get("o/review-rules")!;
+    const pr = rules.issues.find((i) => i.pr?.head === "agent/review-learn/0000000000a1")!;
+    assert.match(pr.title, /^org\/REVIEW\.md: add a line to “Don't flag” \(learn 0000000000a1\)$/);
+    assert.match(pr.body, /organization's rules repository \(R-9\)\. The lesson was learned on `o\/r`; `org\/REVIEW.md` applies to every repository/);
+    assert.ok(pr.body.startsWith(proposalMarker("0000000000a1", "main")));
+    assertNoCommandLines(pr.body);
+    const branch = rules.trees.get(rules.branches.get("agent/review-learn/0000000000a1")!)!;
+    assert.match(branch.get("org/REVIEW.md")!, /- Per-request caches \(0000000000a1\)\.\n$/);
+    assert.equal(branch.get("repos/r/REVIEW.md"), ORG_MD, "only the target changes");
+    assert.equal(rules.trees.get(rules.branches.get("main")!)!.get("org/REVIEW.md"), ORG_MD, "the default branch is never written");
+    const writes = s.gh.writes().filter((w) => w.path.includes("review-rules")).map((w) => `${w.method} ${w.path}`);
+    assert.deepEqual(writes.slice(0, 2), ["POST /repos/o/review-rules/git/refs", "PUT /repos/o/review-rules/contents/org/REVIEW.md"]);
+
+    // Changed since drafting: not overwritten. Already proposed (marker in the rules repository): not again.
+    s.gh.commitFiles("o/review-rules", { "repos/r/REVIEW.md": `${ORG_MD}- Changed.\n` });
+    const again = await proposeForRepo({ client: clientFor(s.gh), store: s.store, repo: "o/r", rulesRepo: "o/review-rules", name: "main", serverUrl: "https://github.com", maxOpen: 5 });
+    const reason = (id: string) => again.skipped.find((x) => x.id === id)?.reason ?? "";
+    assert.match(reason("0000000000a1"), /already proposed: PR \d+, open/);
+    assert.match(reason("0000000000a3"), /repos\/r\/REVIEW\.md on main changed since drafting/);
+    assert.deepEqual(again.opened.map((o) => o.id), ["0000000000a2"]);
+  } finally {
+    await s.cleanup();
+  }
+});
+
+function clientFor(gh: FakeLearnGitHub): GitHubClient {
+  return new GitHubClient({ token: "ghs_app", apiUrl: "https://api.github.test", fetch: gh.fetch, retry: { maxAttempts: 2, baseDelayMs: 0 }, sleep: async () => {} });
+}

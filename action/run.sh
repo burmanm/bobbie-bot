@@ -485,6 +485,8 @@ case "$cmd" in
     store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
     args=(learn propose --store /store --name "$name")
     repo_flags
+    # R-9: proposals whose target is the rules repository's REVIEW.md become PRs there.
+    if [[ -n "$rules_repo" ]]; then args+=(--rules-repo "$rules_repo"); fi
     if [[ -n "${RB_MAX_OPEN:-}" ]]; then
       [[ "$RB_MAX_OPEN" =~ ^[0-9]{1,2}$ ]] || fail "invalid max-open: $RB_MAX_OPEN"
       args+=(--max-open "$RB_MAX_OPEN")

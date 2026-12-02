@@ -578,8 +578,10 @@ test("learn propose: the App token writes contents, pull requests and issues on 
     Object.fromEntries(Object.entries(tok.with ?? {}).filter(([k]) => k.startsWith("permission-"))),
     { "permission-contents": "write", "permission-pull-requests": "write", "permission-issues": "write" },
   );
-  assert.equal(tok.with?.repositories, "${{ steps.list.outputs.names }}");
+  // R-9: the reviewed repositories, and the rules repository when REVIEW_BOT_RULES_REPO names one.
+  assert.equal(tok.with?.repositories, "${{ steps.list.outputs.token-names }}");
   const p = steps.find((s) => s.id === "propose")!;
+  assert.equal(p.with?.["rules-repo"], "${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}");
   assert.equal(p.with?.command, "learn-propose");
   assert.equal(p.with?.token, "${{ steps.write.outputs.token }}");
   assert.equal(p.with?.["store-dir"], "reports/review-bot");
@@ -591,6 +593,10 @@ test("learn propose: the App token writes contents, pull requests and issues on 
     Object.keys(learnWf.jobs.report!.steps.find((s) => s.id === "read")!.with ?? {}).filter((k) => k.startsWith("permission-")).map((k) => learnWf.jobs.report!.steps.find((s) => s.id === "read")!.with![k]),
     ["read", "read"],
   );
-  const list = (job: string) => learnWf.jobs[job]!.steps.find((s) => s.id === "list")!.run;
-  assert.equal(list("propose"), list("report"));
+  const list = (job: string) => learnWf.jobs[job]!.steps.find((s) => s.id === "list")!.run!;
+  // The propose job's list adds only the rules repository to the token's names (R-9).
+  const rulesLines = /# R-9: learn PRs[^\n]*\ntoken_names=[^\n]*\nif \[\[ -n "\$RULES" \]\]; then\n[^\n]*\n[^\n]*\nfi\necho "token-names=[^\n]*\n/;
+  assert.match(list("propose"), rulesLines);
+  assert.equal(list("propose").replace(rulesLines, ""), list("report"));
+  assert.equal(learnWf.jobs.propose!.steps.find((s) => s.id === "list")!.env?.RULES, "${{ vars.REVIEW_BOT_RULES_REPO }}");
 });

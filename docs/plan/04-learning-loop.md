@@ -226,6 +226,17 @@ labelled PR or issue already carries the proposal's marker (open, merged
 or closed), or over the review budget ([Q-55](07-roadmap.md#open),
 [Q-56](07-roadmap.md#open)).
 
+As built (R-9 step 6): a proposal may carry a `target` in the
+organization's rules repository, `org/REVIEW.md` or
+`repos/<name>/REVIEW.md` ([R-9](07-roadmap.md#r-9--central-rules)).
+Drafting reads that file (`learn draft --rules-repo --target`, or a
+repository's central file when it has no `REVIEW.md` of its own),
+validation replays the source PRs with the rules repository's files on
+both sides and the target edited in the candidate (`learn validate
+--rules-dir`), and `learn propose --rules-repo` opens the PR on the rules
+repository, editing only the target, under the same marker and blob
+checks and that repository's own budget ([Q-71](07-roadmap.md#open)).
+
 ## L-5 — Promotion to a deterministic check
 
 Inputs: the `mechanizable` field every reviewer fills in

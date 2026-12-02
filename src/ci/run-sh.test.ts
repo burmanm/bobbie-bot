@@ -338,6 +338,10 @@ test("learn-propose (R-5): the store read-only, GH_TOKEN by name, no provider ke
   assert.deepEqual(flagValues(argv, "-v"), [`${join(s.dir, "reports", "review-bot")}:/store:ro`]);
   assert.ok(!flagValues(argv, "-e").includes("OPENROUTER_API_KEY"));
   assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), ["learn", "propose", "--store", "/store", "--name", "main", "--repo", "o/a", "--repo", "o/b", "--max-open", "1"]);
+  // R-9: proposals for the rules repository are opened there only when it is named.
+  const rules = await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_RULES_REPO: "o/review-rules" });
+  assert.deepEqual(flagValues(rules.calls.at(-1)!, "--rules-repo"), ["o/review-rules"]);
+  assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_RULES_REPO: "o/r x" })).code, 2);
   assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "reports/review-bot", RB_MAX_OPEN: "two" })).code, 2);
   assert.equal((await run(s, { RB_COMMAND: "learn-propose", RB_STORE_DIR: "nope" })).code, 2);
 });

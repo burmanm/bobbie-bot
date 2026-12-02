@@ -226,6 +226,10 @@ test("draft: with a scripted learner, proposals go into the store; a second run 
       ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--model", "nomodel"],
       ["draft", "--store", root, "--review-md", md, "--script", script],
       ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script, "--max-cost", "0"],
+      // R-9: --target and --rules-repo go together; the level is org or repo.
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script, "--target", "org"],
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script, "--rules-repo", "o/rules", "--target", "team"],
+      ["draft", "--store", root, "--repo", "o/r", "--review-md", md, "--script", script, "--rules-repo", "rules", "--target", "org"],
     ]) {
       const u = io();
       assert.equal(await runLearnCommand(args, u.io, { env: {} }), 2, args.join(" "));
@@ -240,6 +244,7 @@ test("validate: usage errors exit 2; an unknown proposal or a bad variants file 
     ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--variants", "v", "--out", "o"],
     ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--knowledge-dir", "k", "--variants", "v", "--out", "o", "--runs", "0"],
     ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--knowledge-dir", "k", "--variants", "v", "--out", "o", "--repo-dir", "x"],
+    ["validate", "--store", "s", "--repo", "o/r", "--proposal", "0123456789ab", "--rules-ref", "o/rules@x", "--variants", "v", "--out", "o"],
   ]) {
     const c = io();
     assert.equal(await runLearnCommand(args, c.io, { env: {} }), 2, args.join(" "));
@@ -255,7 +260,7 @@ test("validate: usage errors exit 2; an unknown proposal or a bad variants file 
 test("propose: an installation token opens the validated proposal's PR; a user's token is refused (C-5); usage errors", async () => {
   const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
   const { validatedProposal, REVIEW_MD } = await import("../learn/learn-fake.ts");
-  for (const args of [["propose"], ["propose", "--store", "s", "--max-open", "x"], ["propose", "--store", "s", "--repo", "bad"]]) {
+  for (const args of [["propose"], ["propose", "--store", "s", "--max-open", "x"], ["propose", "--store", "s", "--repo", "bad"], ["propose", "--store", "s", "--rules-repo", "bad"]]) {
     const c = io();
     assert.equal(await runLearnCommand(args, c.io, { env: { GH_TOKEN: "ghs_x" } }), 2, args.join(" "));
   }
@@ -306,5 +311,29 @@ test("checks (R-6): the census and the check candidates from the store; usage er
     const md = io();
     assert.equal(await main(["learn", "checks", "--store", root], md.io), 0);
     assert.match(md.out.join(""), /### Check candidates \(L-5\)/);
+  });
+});
+
+test("draft --from-github --rules-repo (R-9): a repository with no REVIEW.md of its own is drafted against its central one, and the proposal targets it", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const { FakeLearnGitHub } = await import("../learn/learn-fake.ts");
+  await withLearnStore(async (root, store) => {
+    const gh = new FakeLearnGitHub();
+    gh.addRepo("o/r", { "README.md": "no REVIEW.md here" });
+    gh.addRepo("o/rules", { "repos/r/REVIEW.md": "## Don't flag\n\n- Style.\n", "org/REVIEW.md": "## Focus on\n\n1. Org.\n" });
+    const script = join(root, "script.json");
+    await writeFile(script, JSON.stringify({ learner: [{ toolCalls: [{ name: "submit_proposal", arguments: { op: "add", section: "Don't flag", text: "Per-request caches.", rationale: "r" } }] }] }));
+    const env = { GH_TOKEN: "ghs_x", GITHUB_API_URL: "https://api.github.test" };
+    const c = io();
+    assert.equal(await runLearnCommand(["draft", "--store", root, "--repo", "o/r", "--from-github", "--rules-repo", "o/rules", "--script", script], c.io, { env, fetch: gh.fetch }), 0, c.err.join(""));
+    assert.match(c.err.join(""), /no REVIEW\.md of its own; drafting against o\/rules:repos\/r\/REVIEW\.md/);
+    const [p] = await store.listProposals("o/r");
+    assert.deepEqual(p!.target, { repo: "o/rules", path: "repos/r/REVIEW.md" });
+    assert.equal(p!.status, "drafted");
+    // Without --rules-repo there is nothing to edit.
+    const none = io();
+    assert.equal(await runLearnCommand(["draft", "--store", join(root, "other"), "--repo", "o/r", "--from-github", "--script", script], none.io, { env, fetch: gh.fetch }), 1);
+    assert.match(none.err.join(""), /o\/r has no REVIEW\.md on main: nothing to edit/);
+    assert.ok(gh.writes().length === 0, "drafting reads only");
   });
 });

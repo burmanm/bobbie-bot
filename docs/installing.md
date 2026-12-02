@@ -626,6 +626,13 @@ be limited to `agent/*` branches; protect the default branch with a
 ruleset if the App must never write it (Q-57). The App opens the PR, so the
 repository's CI runs on it (C-5).
 
+A proposal whose target is the [rules repository](#central-rules)
+(`org/REVIEW.md`, or a repository's `repos/<name>/REVIEW.md`) becomes a PR
+there. With `REVIEW_BOT_RULES_REPO` set, the `propose` job's App token also
+covers the rules repository (install the App there with the same write
+permissions), and `learn propose --rules-repo` opens PRs there only for
+that repository; the budget there is counted separately.
+
 Run the same report on a workstation with a user's token (it only reads):
 
 ```bash
@@ -655,6 +662,13 @@ node src/cli/main.ts learn draft --store ~/review-store --repo k8ssandra/cass-op
   but `submit_proposal`. Reply text is untrusted data to it.
 - A drafted proposal is only a file. Validation by replay and a PR are the
   next steps; the model never decides what is merged (Q-7).
+- Central rules (R-9): `--rules-repo owner/name --target org|repo` drafts
+  an edit of the rules repository's `org/REVIEW.md` or
+  `repos/<name>/REVIEW.md` instead (`--review-md` is then a copy of that
+  file). With `--from-github --rules-repo` alone, a repository that has no
+  `REVIEW.md` of its own is drafted against its central file. A lesson for
+  `org/REVIEW.md` applies to every repository: draft it from one of the
+  repositories the learn report's shared lessons name.
 
 ### Validating a proposal by replay
 
@@ -681,6 +695,11 @@ node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass
   file so the learn workflow can open its PR.
 - It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
   from tokens that can write.
+- A proposal for the rules repository takes `--rules-dir`, a checkout of
+  the rules repository at the commit drafted against, and `--rules-ref
+  owner/name@<sha>`, instead of `--knowledge-dir`. Both sides read those
+  rules; `candidate` has the edited target file. The replayed PRs keep
+  their base trees' own knowledge.
 
 ### Promotion to checks (R-6)
 

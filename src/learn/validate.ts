@@ -12,13 +12,17 @@
  * `AGENTS.md`, `REVIEW.md` and `.review/` files, and a copy with the edit.
  * The current `REVIEW.md` must be the one the proposal was drafted against.
  *
+ * A proposal for the rules repository (R-9 step 6) is replayed with the
+ * rules repository's files as `rules` on both sides and its target file
+ * edited in the candidate; the cases keep their base trees' knowledge.
+ *
  * The replay reads the PRs from GitHub through `gh`, read-only, like `eval`,
  * and runs the real pipeline under the same isolation (C-3a): it belongs on
  * a workstation or in a job built like the review job, never next to a
  * token that can write.
  */
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   applyReviewMdEdit,
@@ -28,8 +32,13 @@ import {
   type EvalCase,
   type EvalReport,
   judgeValidation,
+  isRulesFileName,
   type LearnProposal,
+  proposalFile,
   type ProposalValidation,
+  RULES_LEVELS,
+  RULES_SOURCE_FILE,
+  rulesLevelDir,
   renderEvalMarkdown,
   validationCorpus,
   validationPlan,
@@ -42,8 +51,16 @@ import type { Variant } from "../eval/variants.ts";
 export interface ValidateOptions {
   store: Store;
   proposal: LearnProposal;
-  /** The repository's current knowledge: `REVIEW.md` (as drafted against), and `AGENTS.md`, `.review/` when present. */
-  knowledgeDir: string;
+  /**
+   * The repository's current knowledge: `REVIEW.md` (as drafted against),
+   * and `AGENTS.md`, `.review/` when present. For a proposal that targets
+   * the rules repository (R-9) it is not needed: the cases' base trees are.
+   */
+  knowledgeDir?: string;
+  /** R-9: the rules repository's current files, for a proposal that targets one of them (and as the rules of both sides). */
+  rulesDir?: string;
+  /** owner/name@<sha> of `rulesDir`, when it has no `rules.json`. */
+  rulesRef?: string;
   /** One (both sides) or two (baseline, candidate). */
   variants: readonly Variant[];
   runsPerCase: number;
@@ -86,13 +103,40 @@ function knowledgeCopy(src: string, dest: string, reviewMd: string): void {
   }
 }
 
+/** The rules files the review reads for `repo` (R-9), copied into `dest`, with `target` replaced by `text` when given. */
+function rulesCopy(src: string, dest: string, repo: string, target?: { path: string; text: string }): void {
+  for (const level of RULES_LEVELS) {
+    const dir = rulesLevelDir(level, repo);
+    const from = join(src, dir);
+    mkdirSync(join(dest, dir), { recursive: true });
+    if (!existsSync(from)) continue;
+    for (const f of readdirSync(from)) if (isRulesFileName(f) && statSync(join(from, f)).isFile()) copyFileSync(join(from, f), join(dest, dir, f));
+  }
+  if (existsSync(join(src, RULES_SOURCE_FILE))) copyFileSync(join(src, RULES_SOURCE_FILE), join(dest, RULES_SOURCE_FILE));
+  if (target !== undefined) writeFileSync(join(dest, target.path), target.text);
+}
+
 export async function validateProposal(o: ValidateOptions): Promise<ValidateResult> {
   const p = o.proposal;
   const log = o.log ?? (() => {});
   if (p.status !== "drafted" || p.edit === undefined) throw new ValidateError(`proposal ${p.id} is ${p.status}: only a drafted edit is validated`);
   if (o.variants.length < 1 || o.variants.length > 2) throw new ValidateError("give one variant (both sides) or two (baseline, candidate)");
-  const current = readFileSync(join(o.knowledgeDir, "REVIEW.md"), "utf8");
-  if (sha256(current) !== p.reviewMd.sha256) throw new ValidateError(`REVIEW.md in ${o.knowledgeDir} is not the one proposal ${p.id} was drafted against; draft it again`);
+  const file = proposalFile(p);
+  let source: string;
+  if (p.target !== undefined) {
+    // R-9: the edit lands in the rules repository; its file must be one the source repository's review reads.
+    if (o.rulesDir === undefined) throw new ValidateError(`proposal ${p.id} edits ${p.target.repo}'s ${file}: give the rules repository's files (--rules-dir)`);
+    if (!RULES_LEVELS.some((l) => `${rulesLevelDir(l, p.repo)}/REVIEW.md` === p.target!.path)) throw new ValidateError(`${file} is not read by ${p.repo}'s review`);
+    if (o.rulesRef === undefined && !existsSync(join(o.rulesDir, RULES_SOURCE_FILE))) throw new ValidateError(`${o.rulesDir} has no ${RULES_SOURCE_FILE}; name its commit with --rules-ref`);
+    source = o.rulesDir;
+  } else {
+    if (o.knowledgeDir === undefined) throw new ValidateError("give the repository's knowledge (--knowledge-dir)");
+    source = o.knowledgeDir;
+  }
+  const currentPath = join(source, p.target === undefined ? "REVIEW.md" : p.target.path);
+  if (!existsSync(currentPath)) throw new ValidateError(`no ${file} in ${source}`);
+  const current = readFileSync(currentPath, "utf8");
+  if (sha256(current) !== p.reviewMd.sha256) throw new ValidateError(`${file} in ${source} is not the one proposal ${p.id} was drafted against; draft it again`);
   const applied = applyReviewMdEdit(current, p.edit);
   if (!applied.ok) throw new ValidateError(`the edit no longer applies: ${applied.reason}`);
   const editedSha = sha256(applied.text);
@@ -107,11 +151,24 @@ export async function validateProposal(o: ValidateOptions): Promise<ValidateResu
 
   mkdirSync(o.outDir, { recursive: true });
   writeFileSync(join(o.outDir, "corpus.json"), `${JSON.stringify(corpus, null, 2)}\n`);
-  const baseDir = join(o.outDir, "knowledge", BASELINE_VARIANT);
-  const candDir = join(o.outDir, "knowledge", CANDIDATE_VARIANT);
-  knowledgeCopy(o.knowledgeDir, baseDir, current);
-  knowledgeCopy(o.knowledgeDir, candDir, applied.text);
-  const side = (v: Variant, name: string, dir: string): Variant => ({ ...v, name, knowledge: { ...v.knowledge, [p.repo]: { dir } } });
+  let side: (v: Variant, name: string, dir: string) => Variant;
+  let baseDir: string;
+  let candDir: string;
+  if (p.target !== undefined) {
+    // R-9: both sides read the rules repository's files; the candidate's target file is edited. Knowledge stays the base trees'.
+    baseDir = join(o.outDir, "rules", BASELINE_VARIANT);
+    candDir = join(o.outDir, "rules", CANDIDATE_VARIANT);
+    rulesCopy(o.rulesDir!, baseDir, p.repo);
+    rulesCopy(o.rulesDir!, candDir, p.repo, { path: p.target.path, text: applied.text });
+    const ref = o.rulesRef;
+    side = (v, name, dir) => ({ ...v, name, rules: { dir, ...(ref === undefined ? {} : { ref }) } });
+  } else {
+    baseDir = join(o.outDir, "knowledge", BASELINE_VARIANT);
+    candDir = join(o.outDir, "knowledge", CANDIDATE_VARIANT);
+    knowledgeCopy(o.knowledgeDir!, baseDir, current);
+    knowledgeCopy(o.knowledgeDir!, candDir, applied.text);
+    side = (v, name, dir) => ({ ...v, name, knowledge: { ...v.knowledge, [p.repo]: { dir } } });
+  }
   const variants = [side(o.variants[0]!, BASELINE_VARIANT, baseDir), side(o.variants[1] ?? o.variants[0]!, CANDIDATE_VARIANT, candDir)];
 
   log(`learn validate ${p.repo} ${p.id}: ${plan.cases.length} PR(s) × 2 variants × ${o.runsPerCase} run(s)${plan.skipped.length > 0 ? `; ${plan.skipped.length} PR(s) not replayable` : ""}`);

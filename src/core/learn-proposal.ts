@@ -22,6 +22,7 @@ import { ClusterFinding, DRAFTABLE_ACTIONS, LEARN_ACTIONS, type LearnAction, Mis
 import { normalizeRuleText } from "./learn-rules.ts";
 import { ProposalValidation } from "./learn-validate.ts";
 import { OUTCOMES } from "./outcomes.ts";
+import { type RulesLevel, rulesLevelDir } from "./rules.ts";
 import { RUN_RECORD_TOOL } from "./run-record.ts";
 import { Category } from "./schemas.ts";
 
@@ -61,6 +62,31 @@ export const ProposalEdit = Type.Object(
 );
 export type ProposalEdit = Static<typeof ProposalEdit>;
 
+/**
+ * Where a proposal's edit lands when it is not the reviewed repository's
+ * root `REVIEW.md` (R-9 step 6): a `REVIEW.md` of the organization's rules
+ * repository, `org/REVIEW.md` or `repos/<name>/REVIEW.md`.
+ */
+export const ProposalTarget = Type.Object(
+  {
+    repo: Type.String({ pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$" }),
+    path: Type.String({ pattern: "^(org|repos/(?!\\.\\.?/)[A-Za-z0-9._-]+)/REVIEW\\.md$" }),
+  },
+  { additionalProperties: false },
+);
+export type ProposalTarget = Static<typeof ProposalTarget>;
+
+/** The target in the rules repository for `level` (R-9): `org/REVIEW.md` or `repos/<name>/REVIEW.md`. */
+export function rulesProposalTarget(rulesRepo: string, level: RulesLevel, reviewedRepo: string): ProposalTarget {
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(rulesRepo)) throw new Error(`not owner/name: ${JSON.stringify(rulesRepo)}`);
+  return { repo: rulesRepo, path: `${rulesLevelDir(level, reviewedRepo)}/REVIEW.md` };
+}
+
+/** The file a proposal edits, as its PR and prompt name it. */
+export function proposalFile(p: { target?: ProposalTarget | undefined }): string {
+  return p.target?.path ?? "REVIEW.md";
+}
+
 export const PROPOSAL_STATUSES = ["drafted", "declined", "refused"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
 
@@ -90,6 +116,8 @@ export const LearnProposal = Type.Object(
       },
       { additionalProperties: false },
     ),
+    /** The rules repository's file the edit lands in (R-9); absent: the repository's root `REVIEW.md`. */
+    target: Type.Optional(ProposalTarget),
     /** The `REVIEW.md` the edit was drafted against; a changed file is not edited (step 7). */
     reviewMd: Type.Object(
       { sha256: Sha256, commit: Type.Optional(Type.String({ pattern: "^[0-9a-f]{40}$" })) },
