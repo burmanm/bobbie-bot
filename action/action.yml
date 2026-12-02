@@ -75,6 +75,27 @@ inputs:
       <name>-guidelines.md, added as knowledge/.review/<name>-guidelines.md
       (at the same commit as the knowledge directory).
     default: ""
+  rules-repo:
+    description: >-
+      gate, review: the organization's rules repository (R-9), owner/name.
+      gate: once it decides to review, fetch the rules repository's org/ and
+      repos/<name>/ files for this repository (REVIEW.md,
+      <name>-guidelines.md, guards.yaml) through the API with rules-token,
+      into <work-dir>/rules-out/rules with a rules.json naming the commit;
+      the workflow hands that to the review job. review: mount the copy the
+      workflow downloaded to <work-dir>/rules-in read-only and pass
+      --rules-dir. Empty: none.
+    default: ""
+  rules-ref:
+    description: "gate: read the rules repository at this commit (40-hex SHA) instead of its default branch's head"
+    default: ""
+  rules-token:
+    description: >-
+      gate: a token that can read the rules repository, for the fetch alone:
+      an App installation token with contents: read on that repository only,
+      or the job's GITHUB_TOKEN for a public one. Only the container that
+      fetches the rules gets it.
+    default: ""
   acp-config:
     description: >-
       review: an ACP agent definition file in the agent directory (the CLI's
@@ -299,6 +320,9 @@ runs:
         RB_AGENT_DIR_REPO: ${{ inputs.agent-dir-repo }}
         RB_KNOWLEDGE: ${{ inputs.knowledge }}
         RB_KNOWLEDGE_GUIDELINES: ${{ inputs.knowledge-guidelines }}
+        RB_RULES_REPO: ${{ inputs.rules-repo }}
+        RB_RULES_REF: ${{ inputs.rules-ref }}
+        RB_RULES_TOKEN: ${{ inputs.rules-token }}
         RB_ACP_CONFIG: ${{ inputs.acp-config }}
         RB_MODELS: ${{ inputs.models }}
         RB_THINKING: ${{ inputs.thinking }}

@@ -18,6 +18,8 @@ after(() => rmSync(work, { recursive: true, force: true }));
 const FAKE_DOCKER = `#!/usr/bin/env bash
 # Records each call as one line of NUL-free, tab-joined argv.
 (IFS=$'\\t'; echo "$*") >> "$FAKE_LOG"
+# The GitHub token each call ran with, one line per call (C-5).
+echo "\${GH_TOKEN:-}" >> "$FAKE_LOG.tokens"
 [[ "$1" == image ]] && exit "\${FAKE_IMAGE_MISSING:-0}"
 [[ "$1" == rm ]] && exit 0
 # What a container prints: PR and model text (H-55).
@@ -26,7 +28,7 @@ prev=""
 for a in "$@"; do
   if [[ "$prev" == -v && "$a" == *:/github/out ]]; then
     d="\${a%:/github/out}"
-    printf 'review=true\\nhead-sha=%s\\n' "$(printf 'a%.0s' {1..40})" > "$d/output"
+    printf 'review=%s\\nhead-sha=%s\\n' "\${FAKE_REVIEW:-true}" "$(printf 'a%.0s' {1..40})" > "$d/output"
     echo "gate summary" > "$d/summary.md"
   fi
   # fetch-agent-dir writes the directory (F-7).
@@ -70,7 +72,12 @@ function setup() {
   return { dir, bin, log: join(dir, "docker.log") };
 }
 
-function run(s: ReturnType<typeof setup>, env: Record<string, string>, mode = "run", actionDir = ACTION): Promise<{ code: number; stderr: string; out: string; err: string; calls: string[][] }> {
+function run(
+  s: ReturnType<typeof setup>,
+  env: Record<string, string>,
+  mode = "run",
+  actionDir = ACTION,
+): Promise<{ code: number; stderr: string; out: string; err: string; calls: string[][]; tokens: string[] }> {
   return new Promise((done) => {
     execFile(
       "bash",
@@ -94,13 +101,15 @@ function run(s: ReturnType<typeof setup>, env: Record<string, string>, mode = "r
       },
       (error, stdout, stderr) => {
         let calls: string[][] = [];
+        let tokens: string[] = [];
         try {
           calls = readFileSync(s.log, "utf8").trim().split("\n").filter(Boolean).map((l) => l.split("\t"));
+          tokens = readFileSync(`${s.log}.tokens`, "utf8").split("\n").slice(0, calls.length);
         } catch {
           calls = [];
         }
         // Both streams are the step log; `out` and `err` keep them apart (H-55).
-        done({ code: error ? ((error as { code?: number }).code ?? 1) : 0, stderr: `${String(stdout)}${String(stderr)}`, out: String(stdout), err: String(stderr), calls });
+        done({ code: error ? ((error as { code?: number }).code ?? 1) : 0, stderr: `${String(stdout)}${String(stderr)}`, out: String(stdout), err: String(stderr), calls, tokens });
       },
     );
   });
@@ -159,6 +168,64 @@ test("review: extraction offline and keyless; the review gets the snapshot read-
     "--max-run-timeout", "1620s",
   ]);
   assert.ok(!cli.includes("--dry-run"));
+});
+
+test("central rules (R-9, C-5): the gate fetches them after deciding to review, in a container that alone gets the rules token", async () => {
+  const s = setup();
+  const pinned = "c".repeat(40);
+  const r = await run(s, { RB_COMMAND: "gate", RB_RULES_REPO: "k8ssandra/review-rules", RB_RULES_REF: pinned, RB_RULES_TOKEN: "ghs_rules_only_token" });
+  assert.equal(r.code, 0, r.stderr);
+  const runs = r.calls.map((c, i) => ({ c, token: r.tokens[i] })).filter((x) => x.c[0] === "run");
+  assert.equal(runs.length, 2, "the gate, then the fetch");
+  const [gate, fetch] = runs as [{ c: string[]; token: string }, { c: string[]; token: string }];
+  assert.ok(gate.c.includes("gate"));
+  assert.equal(gate.token, "ghs_secret_github_token", "the gate container runs with the gate's token");
+  assert.ok(!flagValues(gate.c, "-e").some((e) => e.startsWith("RB_RULES")));
+  assert.equal(fetch.token, "ghs_rules_only_token", "the fetch gets the rules token as GH_TOKEN");
+  assert.ok(!fetch.c.join(" ").includes("ghs_rules_only_token"), "by name, never in argv");
+  assert.deepEqual(flagValues(fetch.c, "-e").sort(), ["GH_TOKEN", "GITHUB_API_URL", "HOME=/tmp"]);
+  assert.deepEqual(flagValues(fetch.c, "-v"), [`${join(s.dir, "review-bot", "rules-out")}:/rules-out`]);
+  for (const f of ["--cap-drop", "--read-only", "--security-opt"]) assert.ok(fetch.c.includes(f), f);
+  assert.deepEqual(fetch.c.slice(fetch.c.indexOf("review-bot-action:local") + 1), [
+    "fetch-rules", "--repo", "k8ssandra/review-rules", "--for", "k8ssandra/cass-operator", "--dest", "/rules-out/rules", "--ref", pinned,
+  ]);
+
+  // Not reviewed now: nothing fetched. No token, or bad inputs: refused.
+  const skipped = await run(setup(), { RB_COMMAND: "gate", RB_RULES_REPO: "k8ssandra/review-rules", RB_RULES_TOKEN: "t", FAKE_REVIEW: "false" });
+  assert.equal(skipped.code, 0, skipped.stderr);
+  assert.ok(!skipped.calls.some((c) => c.includes("fetch-rules")));
+  const noToken = await run(setup(), { RB_COMMAND: "gate", RB_RULES_REPO: "k8ssandra/review-rules" });
+  assert.notEqual(noToken.code, 0);
+  assert.match(noToken.stderr, /rules-token is empty/);
+  for (const bad of [{ RB_RULES_REPO: "review-rules" }, { RB_RULES_REPO: "o/r;x" }, { RB_RULES_REPO: "o/r", RB_RULES_REF: "main" }]) {
+    const x = await run(setup(), { RB_COMMAND: "gate", RB_RULES_TOKEN: "t", ...bad });
+    assert.equal(x.code, 2, JSON.stringify(bad));
+    assert.ok(!x.calls.some((c) => c[0] === "run"), "refused before any container");
+  }
+});
+
+test("central rules (R-9): the review mounts the downloaded copy read-only at /rules and passes --rules-dir; without it the step fails", async () => {
+  const s = setup();
+  mkdirSync(join(s.dir, "review-bot", "in"), { recursive: true });
+  writeFileSync(join(s.dir, "review-bot", "in", "snapshot.tar.gz"), "");
+  mkdirSync(join(s.dir, "review-bot", "rules-in", "org"), { recursive: true });
+  writeFileSync(join(s.dir, "review-bot", "rules-in", "rules.json"), "{}");
+  const env = { RB_COMMAND: "review", RB_PR: "1021", RB_RULES_REPO: "k8ssandra/review-rules", RB_RULES_TOKEN: "ghs_rules_only_token" };
+  const r = await run(s, env);
+  assert.equal(r.code, 0, r.stderr);
+  const review = r.calls.filter((c) => c[0] === "run").at(-1)!;
+  assert.ok(flagValues(review, "-v").includes(`${join(s.dir, "review-bot", "rules-in")}:/rules:ro`));
+  const cli = review.slice(review.indexOf("review-bot-action:local") + 1);
+  assert.deepEqual(flagValues(cli, "--rules-dir"), ["/rules"]);
+  assert.ok(!r.calls.some((c) => c.includes("fetch-rules")), "the review job never fetches");
+  assert.ok(!r.tokens.includes("ghs_rules_only_token"), "the rules token reaches no container of the review job");
+
+  const missing = setup();
+  mkdirSync(join(missing.dir, "review-bot", "in"), { recursive: true });
+  writeFileSync(join(missing.dir, "review-bot", "in", "snapshot.tar.gz"), "");
+  const m = await run(missing, env);
+  assert.notEqual(m.code, 0);
+  assert.match(m.stderr, /has no rules\.json/);
 });
 
 test("review: refuses GitHub tokens as provider keys, malformed models, a missing snapshot", async () => {

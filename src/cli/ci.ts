@@ -11,6 +11,9 @@
  *                               default branch or a pinned commit (F-7)
  *   review-bot unpack-agent-dir extract the agent directory with its packages
  *                               installed by the setup job (F-7, C-4)
+ *   review-bot fetch-rules      copy the central rules for one repository from
+ *                               the rules repository's default branch or a
+ *                               pinned commit (R-9)
  *
  * The GitHub token comes from GH_TOKEN (or GITHUB_TOKEN) and is never
  * printed. Exit codes: 0 done, 1 failed, 2 usage error.
@@ -27,13 +30,14 @@ import { type AgentSettings, ConfigError, readAgentSettings } from "../pipeline/
 import { Github, type Fetch } from "../ci/github.ts";
 import { unpackSnapshot } from "../ci/snapshot.ts";
 import { fetchAgentDir } from "../ci/agent-dir.ts";
+import { fetchRules } from "../ci/rules.ts";
 import { unpackTarGz } from "../ci/tar.ts";
 import type { Io } from "./main.ts";
 
 /** The one top-level entry of the setup job's archive (action/run.sh `setup`). */
 export const AGENT_ARCHIVE_TOP = "agent";
 
-export const CI_COMMANDS = ["gate", "complete-check", "remove-label", "unpack-snapshot", "fetch-agent-dir", "unpack-agent-dir"] as const;
+export const CI_COMMANDS = ["gate", "complete-check", "remove-label", "unpack-snapshot", "fetch-agent-dir", "unpack-agent-dir", "fetch-rules"] as const;
 export type CiCommand = (typeof CI_COMMANDS)[number];
 
 export const CI_USAGE = `CI commands (used by the action; see docs/installing.md):
@@ -52,6 +56,11 @@ export const CI_USAGE = `CI commands (used by the action; see docs/installing.md
                   The setup job's archive of the agent directory with its
                   packages installed (one top-level agent/), extracted with
                   the snapshot's validating extractor (F-7, C-4)
+  review-bot fetch-rules --repo o/rules --for o/r --dest D [--ref SHA]
+                  The central rules for o/r (org/ and repos/<r>/) from the
+                  rules repository o/rules at the default branch's head, or
+                  at the pinned commit SHA, with rules.json naming the
+                  commit; never from a PR (R-9)
 
 Defaults come from the Actions environment (GITHUB_REPOSITORY,
 GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_API_URL). The
@@ -286,6 +295,17 @@ export async function runCi(command: CiCommand, argv: string[], io: Io, deps: Ci
         const gh = github(env, a.repo, deps.fetch);
         const got = await fetchAgentDir(gh, { path: a.path, dest: resolve(a.dest), ...(ref === undefined ? {} : { ref }) });
         log(`agent directory ${a.path} from ${got.repo}@${got.sha}${got.branch === undefined ? " (pinned)" : ` (default branch ${got.branch})`}: ${got.files} files, ${got.bytes} bytes`);
+        return 0;
+      }
+      case "fetch-rules": {
+        const a = parseArgs({ args: argv, options: { repo: { type: "string" }, for: { type: "string" }, ref: { type: "string" }, dest: { type: "string" } }, strict: true }).values;
+        if (a.repo === undefined || a.for === undefined || a.dest === undefined) throw new UsageError("--repo, --for and --dest are required");
+        const ref = a.ref === undefined || a.ref === "" ? undefined : a.ref;
+        if (ref !== undefined && !SHA.test(ref)) throw new UsageError("--ref must be a 40-character commit SHA");
+        const gh = github(env, a.repo, deps.fetch);
+        const got = await fetchRules(gh, { forRepo: a.for, dest: resolve(a.dest), ...(ref === undefined ? {} : { ref }) });
+        const s = got.source;
+        log(`rules for ${s.for} from ${s.repo}@${s.sha}${s.branch === undefined ? " (pinned)" : ` (default branch ${s.branch})`}: ${s.files.length} files, ${got.bytes} bytes`);
         return 0;
       }
       case "unpack-agent-dir": {

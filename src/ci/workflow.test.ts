@@ -157,8 +157,55 @@ test("both identities (C-5): every token is the App token when configured, else 
     else assert.equal(token, "${{ steps.app.outputs.token || github.token }}", `${job}/${s.name}`);
   }
   for (const [job, s] of allSteps()) {
-    if (s.uses?.startsWith("actions/create-github-app-token@")) assert.equal(s.if, "vars.REVIEW_BOT_APP_ID != ''", job);
+    if (!s.uses?.startsWith("actions/create-github-app-token@")) continue;
+    // R-9: the rules repository's token is a second one in the gate, for the fetch alone.
+    if (s.id === "rules-app") assert.equal(s.if, "vars.REVIEW_BOT_RULES_REPO != '' && vars.REVIEW_BOT_APP_ID != ''", job);
+    else assert.equal(s.if, "vars.REVIEW_BOT_APP_ID != ''", job);
   }
+});
+
+test("central rules (R-9, C-5): the gate's rules token reads only the rules repository; the copy reaches the review job as its own artifact", () => {
+  const gate = wf.jobs.gate!.steps;
+  const appSteps = allSteps().filter(([, s]) => s.id === "rules-app");
+  assert.deepEqual(appSteps.map(([j]) => j), ["gate"], "only the gate fetches the rules");
+  const rulesApp = appSteps[0]![1];
+  assert.deepEqual(rulesApp.with, {
+    "app-id": "${{ vars.REVIEW_BOT_APP_ID }}",
+    "private-key": "${{ secrets.REVIEW_BOT_APP_PRIVATE_KEY }}",
+    owner: "${{ github.repository_owner }}",
+    repositories: "${{ vars.REVIEW_BOT_RULES_REPO }}",
+    "permission-contents": "read",
+  });
+  const gateStep = gate.find((s) => s.id === "gate")!;
+  assert.ok(gate.indexOf(rulesApp) < gate.indexOf(gateStep));
+  const repoExpr = "${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}";
+  assert.equal(gateStep.with?.["rules-repo"], repoExpr);
+  assert.equal(gateStep.with?.["rules-ref"], "${{ vars.REVIEW_BOT_RULES_REF }}");
+  assert.equal(gateStep.with?.["rules-token"], "${{ steps.rules-app.outputs.token || github.token }}");
+  // The rules token goes to the gate's fetch alone: no other step names it.
+  const users = allSteps().filter(([, s]) => JSON.stringify(s.with ?? {}).includes("steps.rules-app"));
+  assert.deepEqual(users.map(([j, s]) => `${j}/${s.id}`), ["gate/gate"]);
+  // The gate job's own permissions are unchanged: the rules token is the App's, not GITHUB_TOKEN's.
+  assert.deepEqual(wf.jobs.gate!.permissions, { contents: "read", "pull-requests": "read", checks: "write", statuses: "read", actions: "read" });
+
+  const upload = gate.find((s) => s.with?.name === "review-bot-rules")!;
+  assert.ok(upload.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(upload.if, "vars.REVIEW_BOT_RULES_REPO != '' && steps.gate.outputs.review == 'true'");
+  assert.match(String(upload.with?.path), /review-bot\/rules-out\/rules$/);
+  assert.ok(gate.indexOf(upload) > gate.indexOf(gateStep));
+  // Not through the setup job, where packages are installed.
+  assert.ok(!wf.jobs.setup!.steps.some((s) => s.with?.name === "review-bot-rules"));
+
+  const review = wf.jobs.review!.steps;
+  const download = review.find((s) => s.with?.name === "review-bot-rules")!;
+  assert.ok(download.uses?.startsWith("actions/download-artifact@"));
+  assert.equal(download.if, "vars.REVIEW_BOT_RULES_REPO != ''");
+  assert.match(String(download.with?.path), /review-bot\/rules-in$/);
+  const reviewStep = review.find((s) => s.id === "review")!;
+  assert.ok(review.indexOf(download) < review.indexOf(reviewStep));
+  assert.equal(reviewStep.with?.["rules-repo"], repoExpr);
+  assert.equal(reviewStep.with?.["rules-token"], undefined, "the review job holds no rules token");
+  assert.equal(reviewStep.with?.["rules-ref"], undefined, "only the gate reads the rules repository");
 });
 
 test("S-8, S-9: the check is completed and the record uploaded on every exit path", () => {

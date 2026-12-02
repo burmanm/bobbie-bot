@@ -55,7 +55,7 @@ Rules that hold whatever the operator configures:
 | The job holding secrets never checks out or executes PR code | Two-job split ([C-4](#c-4--fork-pull-requests-and-authorization)). The review job receives the PR tree as an extracted archive, mounted read-only |
 | Nothing from the PR is executed | No install, build, test or probe in the review job. pi and every session run in an empty working directory, so neither a module nor a program it starts (git, a formatter) picks up commands from the PR's files ([C-3a](#c-3a--pi-session-isolation)) |
 | The PR cannot load code into pi | **The pi SDK trusts the project by default**, so isolation is explicit ([C-3a](#c-3a--pi-session-isolation)). Only our extension, pi's built-ins and the operator's listed modules load |
-| The PR cannot reconfigure the bot | The agent directory comes from the default branch or a pinned organization repository. `AGENTS.md`, `REVIEW.md`, vendored guidelines and `.review/review-bot.yaml` are read from the **base** SHA ([D-7](README.md#key-decisions)), and the YAML can only narrow models and limits. A PR that edits them is reviewed under the old versions, and the summary says so |
+| The PR cannot reconfigure the bot | The agent directory comes from the default branch or a pinned organization repository. `AGENTS.md`, `REVIEW.md`, vendored guidelines and `.review/review-bot.yaml` are read from the **base** SHA ([D-7](README.md#key-decisions)), and the YAML can only narrow models and limits. A PR that edits them is reviewed under the old versions, and the summary says so. Central rules ([R-9](07-roadmap.md#r-9--central-rules)) come from the rules repository's default branch head or a pinned commit, fetched by the gate and never from a PR, not even one to the rules repository itself (H-83) |
 
 Rules that hold with the default tools, codemode included. A module can give
 them up, and merging it is the maintainers' decision
@@ -230,6 +230,14 @@ As built (R-5 step 6): the learn workflow's `propose` job runs only with
 reviewed repositories, the store read-only and no model key; it opens PRs
 from `agent/review-learn/<id>` only. Drafting and validation, which run a
 model, are separate commands outside that job (Q-54).
+
+As built (R-9 step 3): with central rules, the gate job mints a second App
+token, `contents: read` on the rules repository alone
+(`REVIEW_BOT_RULES_REPO`), and gives it to the one container that fetches
+the rules after the gate decides to review. Without the App the gate's
+`GITHUB_TOKEN` is used, which can read only a public rules repository. The
+review job gets the copy as an artifact and no token for the rules
+repository (Q-68).
 
 ## C-6 — Model provider
 
