@@ -138,6 +138,10 @@ export const RunInfo = Type.Object({
     pi: Type.String(),
     methodSkillHash: Type.String(),
     knowledgeBaseSha: Type.String(),
+    /** Central rules (R-9, D-20): the rules repository and the commit its files were read at. */
+    rules: Type.Optional(
+      Type.Object({ repo: Type.String({ pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$" }), sha: Type.String({ pattern: "^[0-9a-f]{40}$" }) }, { additionalProperties: false }),
+    ),
     fingerprintVersion: Type.Integer({ minimum: 1 }),
     roles: Type.Record(Type.String(), Type.String(), { description: "role -> model, as configured" }),
     /** role -> pi thinking level, as configured (F-7). */

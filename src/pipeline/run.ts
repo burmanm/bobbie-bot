@@ -32,6 +32,7 @@ import {
   indexDiff,
   clampToDiff,
   isLive,
+  isRulesTreePath,
   type NeedsHumanNote,
   parseDiff,
   parseReviewMd,
@@ -84,7 +85,17 @@ import {
 import { buildContext } from "./context.ts";
 import { HISTORY_TOOL_NAMES, historyTools } from "./history-tools.ts";
 import { type Chunk, chunkByDirectory, deterministicPass, type DeterministicResult } from "./deterministic.ts";
-import { isKnowledgePath, type Knowledge, knowledgeFileList, type KnowledgeOverride, loadAreaReviews, loadKnowledge } from "./knowledge.ts";
+import {
+  isKnowledgePath,
+  isOnboarded,
+  type Knowledge,
+  knowledgeFileList,
+  type KnowledgeOverride,
+  loadAreaReviews,
+  loadKnowledge,
+  loadRules,
+  type RulesInput,
+} from "./knowledge.ts";
 import { snapshotLookup } from "./lookup.ts";
 import { loadMethod, type Method } from "./method.ts";
 import { buildReview, failureCommentBody, recheckReplyBody } from "./publish.ts";
@@ -118,6 +129,8 @@ export interface ReviewRunOptions {
   /** Reviewer name: the check run is `ai-review/<name>` and markers carry the same id. Default "main". */
   name?: string;
   knowledgeOverride?: KnowledgeOverride;
+  /** Central rules (R-9): a rules directory and, without its `rules.json`, the commit it holds. */
+  rules?: RulesInput;
   /** Dependency source cache (Go module cache), read-only. */
   modcache?: string;
   /** Parent of the run directory. Must have no `.git` or context files above it (C-3a). */
@@ -453,6 +466,14 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     const currentPr = pr;
     await timed("S-1 base snapshot", () => o.snapshots.extract("base", currentPr.baseSha, heads.base));
     knowledge = loadKnowledge(heads.base, o.knowledgeOverride ?? {});
+    if (o.rules !== undefined) {
+      try {
+        knowledge.rules = loadRules(o.rules, pr.repo);
+      } catch (e) {
+        throw new ConfigError(`central rules (R-9): ${e instanceof Error ? e.message : String(e)}`);
+      }
+      log(`S-1 rules ${knowledge.rules.repo}@${short(knowledge.rules.sha)}: ${knowledge.rules.reviews.length + knowledge.rules.guidelines.length + knowledge.rules.guards.length} file(s)`);
+    }
     const agentDir = o.agent?.dir;
     if (agentDir !== undefined) modelsJsonHash = modelsJsonSha256(agentDir);
     // F-7, A-6: the listed packages as installed, checked offline before any
@@ -509,7 +530,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
 
     // S-1 skip conditions (skip.ts); the deps-only one needs the diff and comes after it.
     let skip: SkipDecision | undefined = skipBeforeDiff(pr, config.skip, {
-      hasReviewMd: knowledge.review !== undefined,
+      hasReviewMd: isOnboarded(knowledge),
       lastReviewedSha: prior.lastReviewedSha,
     });
 
@@ -588,13 +609,17 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     checkCancelled();
 
     // ---- S-2 deterministic pass ------------------------------------------
-    const reviewMd = parseReviewMd(knowledge.review!.text);
+    const reviewMd = knowledge.review === undefined ? undefined : parseReviewMd(knowledge.review.text);
     const reviewFiles = parseDiff(reviewDiffText!);
     const fullFiles = scope === "incremental" ? parseDiff(fullDiffText!) : reviewFiles;
     // Per-area REVIEW.md files above any file the PR changes (A-5).
     loadAreaReviews(knowledge, [...new Set(fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined))]);
+    // R-9: central REVIEW.md files apply to every file, organization first,
+    // so the repository's own file comes after them (Q-65).
+    const rulesAreas: ReviewArea[] = (knowledge.rules?.reviews ?? []).map((f) => ({ dir: "", path: f.path, parsed: parseReviewMd(f.text) }));
     const areas: ReviewArea[] = [
-      { dir: "", path: "REVIEW.md", parsed: reviewMd },
+      ...rulesAreas,
+      ...(reviewMd === undefined ? [] : [{ dir: "", path: "REVIEW.md", parsed: reviewMd }]),
       ...knowledge.areas.map((f) => ({ dir: f.path.slice(0, -"/REVIEW.md".length), path: f.path, parsed: parseReviewMd(f.text) })),
     ];
     const det: DeterministicResult = deterministicPass(reviewFiles, areas, inputsDir);
@@ -607,15 +632,20 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       if (reason !== undefined) r.excluded = reason;
       return r;
     });
+    // C-3: on a PR to the rules repository itself, its level directories are knowledge too (R-9).
+    const isRulesRepo = knowledge.rules !== undefined && knowledge.rules.repo.toLowerCase() === pr.repo.toLowerCase();
     const knowledgeEditedByPr = [
-      ...new Set(fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined && isKnowledgePath(p))),
+      ...new Set(
+        fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined && (isKnowledgePath(p) || (isRulesRepo && isRulesTreePath(p)))),
+      ),
     ].sort();
     const chunks: Chunk[] = det.patches.length === 0 ? [] : chunkByDirectory(det.patches, config.limits.chunkPatchLines);
     stage("02-deterministic.json", {
       scope,
       sinceSha,
-      reviewMd: { skipEntries: reviewMd.skipEntries, nitCap: reviewMd.nitCap, found: reviewMd.found, unparsedSkipItems: reviewMd.unparsedSkipItems },
-      areaReviewMd: areas.slice(1).map((a) => ({
+      reviewMd: reviewMd === undefined ? null : { skipEntries: reviewMd.skipEntries, nitCap: reviewMd.nitCap, found: reviewMd.found, unparsedSkipItems: reviewMd.unparsedSkipItems },
+      rulesReviewMd: rulesAreas.map((a) => ({ path: a.path, skipEntries: a.parsed.skipEntries, nitCap: a.parsed.nitCap, unparsedSkipItems: a.parsed.unparsedSkipItems })),
+      areaReviewMd: areas.filter((a) => a.dir !== "").map((a) => ({
         path: a.path,
         appliesTo: `${a.dir}/`,
         skipEntries: a.parsed.skipEntries,
@@ -1014,6 +1044,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
           pi: PI_VERSION,
           methodSkillHash: method?.hash ?? "",
           knowledgeBaseSha: pr?.baseSha ?? "",
+          ...(knowledge?.rules === undefined ? {} : { rules: { repo: knowledge.rules.repo, sha: knowledge.rules.sha } }),
           fingerprintVersion: FINGERPRINT_VERSION,
           roles,
           thinking,

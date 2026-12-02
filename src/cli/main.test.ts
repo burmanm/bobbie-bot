@@ -170,6 +170,35 @@ test("--agent-dir with --knowledge-dir (F-7, A-5): knowledge beside the agent di
   assert.match(refused.out.stderr, /configuration error: the agent directory resolves to .*, which overlaps the read root .*knowledge \(F-7\)/);
 });
 
+test("--rules-dir (R-9): rules beside the agent directory run and are recorded; rules inside it are refused; a rules directory with no commit is refused", async () => {
+  const { mkdirSync, readFileSync, readdirSync, writeFileSync } = await import("node:fs");
+  const root = join(work, "agent-rules");
+  const agent = join(root, "agent");
+  mkdirSync(agent, { recursive: true });
+  writeFileSync(join(agent, "settings.json"), "{}");
+  const runs = join(root, "runs");
+  const base = ["review", "--dry-run", "--fixture", FIXTURE, "--script", join(FIXTURE, "script.json"), "--no-modcache", "--runs-dir", runs, "--quiet", "--agent-dir", agent];
+  const sha = "3".repeat(40);
+  const rules = join(root, "rules");
+  mkdirSync(join(rules, "org"), { recursive: true });
+  writeFileSync(join(rules, "org", "REVIEW.md"), "# Organization\n");
+  const ok = io();
+  assert.equal(await main([...base, "--rules-dir", rules, "--rules-ref", `example/rules@${sha}`], ok.io), 0, ok.out.stderr);
+  const run = readdirSync(runs).find((d) => d.startsWith("run-"))!;
+  const record = JSON.parse(readFileSync(join(runs, run, "08-record.json"), "utf8")) as { run: { versions: { rules?: unknown } } };
+  assert.deepEqual(record.run.versions.rules, { repo: "example/rules", sha });
+
+  const unnamed = io();
+  assert.equal(await main([...base, "--rules-dir", rules], unnamed.io), 1);
+  assert.match(unnamed.out.stderr + unnamed.out.stdout, /--rules-ref/);
+
+  const inside = join(agent, "rules");
+  mkdirSync(join(inside, "org"), { recursive: true });
+  const refused = io();
+  assert.equal(await main([...base, "--rules-dir", inside, "--rules-ref", `example/rules@${sha}`], refused.io), 1);
+  assert.match(refused.out.stderr, /overlaps the read root .*rules \(F-7\)/);
+});
+
 test("pi's thinking levels, the run-timeout ceiling, and help text that no longer says the YAML overrides", async () => {
   const base = ["review", "--dry-run", "--fixture", FIXTURE, "--script", join(FIXTURE, "script.json"), "--no-modcache", "--runs-dir", join(work, "runs"), "--quiet"];
   const ok = io();

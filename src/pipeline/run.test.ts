@@ -3,7 +3,7 @@
  * provider: no network, no key (AGENTS.md).
  */
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { DryRunPlatform, FixturePrReader, type PrComment, type PrReader } from "
 import { snapshotLookup } from "./lookup.ts";
 import { type ConfigInputs } from "./config.ts";
 import { runReview, type ReviewRunResult } from "./run.ts";
+import type { RulesInput } from "./knowledge.ts";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "prs");
 const BASIC = join(FIXTURES, "basic");
@@ -52,6 +53,7 @@ interface RunOpts {
   reader?: (fixture: FixturePrReader) => PrReader;
   inputs?: ConfigInputs;
   waiting?: WaitingInput;
+  rules?: RulesInput;
 }
 
 async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: DryRunPlatform; calls: string[]; logs: string[] }> {
@@ -67,6 +69,7 @@ async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: Dry
     runsDir: join(work, "runs"),
     log: (l) => logs.push(l),
     ...(o.waiting === undefined ? {} : { waiting: o.waiting }),
+    ...(o.rules === undefined ? {} : { rules: o.rules }),
   });
   return { result, platform, calls: scripted.calls, logs };
 }
@@ -257,6 +260,99 @@ describe("per-area REVIEW.md (A-5)", () => {
     assert.match(context, /<knowledge-file path="REVIEW.md" applies-to="all files">/);
     assert.match(context, /<knowledge-file path="pkg\/store\/REVIEW.md" applies-to="pkg\/store\/\*\*">\n# Store/);
     assert.doesNotMatch(context, /HEAD-ONLY AREA FILE/, "area files come from the base, never the head (D-7)");
+  });
+});
+
+describe("central rules (R-9)", () => {
+  const RULES_SHA = "1111111111111111111111111111111111111111";
+  /** A rules directory as the gate's fetch leaves it, with files the bot must not read beside the two levels. */
+  function rulesDir(o: { org?: string; repo?: string; source?: Record<string, unknown> | false; extra?: boolean } = {}): string {
+    const dir = mkdtempSync(join(work, "rules-"));
+    const put = (rel: string, text: string) => {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), text);
+    };
+    if (o.org !== undefined) put("org/REVIEW.md", o.org);
+    if (o.repo !== undefined) put("repos/widget/REVIEW.md", o.repo);
+    put("org/go-guidelines.md", "# Go\n\nORG GUIDELINE: errors are wrapped with %w.\n");
+    if (o.extra !== false) {
+      put("repos/other/REVIEW.md", "OTHER REPOSITORY'S RULES\n");
+      put("org/sub/REVIEW.md", "NESTED RULES\n");
+      put("org/notes.md", "UNLISTED FILE\n");
+      put("README.md", "RULES README\n");
+    }
+    if (o.source !== false) {
+      put(
+        "rules.json",
+        JSON.stringify({ kind: "review-bot-rules", repo: "example/rules", sha: RULES_SHA, branch: "main", for: "example/widget", files: [], ...(o.source ?? {}) }),
+      );
+    }
+    return dir;
+  }
+
+  test("a skip path only in org/REVIEW.md keeps a file out; the levels reach the reviewer in order; the record names the rules commit", async () => {
+    const dir = rulesDir({
+      org: "# Organization\n\nORG RULE: every exported error is wrapped.\n\n## Skip these paths\n\n- `pkg/store/store_test.go`\n",
+      repo: "# widget, central\n\nCENTRAL RULE: store keys are never logged.\n",
+    });
+    const { result, logs } = await run({ script: basicScript(), rules: { dir } });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    assert.deepEqual(record.run.versions.rules, { repo: "example/rules", sha: RULES_SHA });
+    assert.equal(record.run.files.find((f) => f.path === "pkg/store/store_test.go")?.excluded, 'rules:org/REVIEW.md "Skip these paths": pkg/store/store_test.go');
+    const listed = record.run.knowledgeFiles.filter((f) => f.startsWith("rules:")).map((f) => f.replace(/#sha256=[0-9a-f]{12}$/, ""));
+    assert.deepEqual(listed, ["rules:org/REVIEW.md", "rules:repos/widget/REVIEW.md", "rules:org/go-guidelines.md"]);
+    const context = readFileSync(join(result.runDir!, "inputs", "context.md"), "utf8");
+    assert.match(context, /## Central rules \(`example\/rules` at `1111111`\)/);
+    const org = context.indexOf("ORG RULE");
+    const guideline = context.indexOf("ORG GUIDELINE");
+    const central = context.indexOf("CENTRAL RULE");
+    const own = context.indexOf('<knowledge-file path="REVIEW.md"');
+    assert.ok(org > 0 && org < guideline && guideline < central && central < own, "organization, then central per-repository, then the repository's own (most specific last)");
+    assert.match(context, /<knowledge-file path="rules:org\/REVIEW.md" applies-to="all files">/);
+    for (const unread of ["OTHER REPOSITORY'S RULES", "NESTED RULES", "UNLISTED FILE", "RULES README"]) assert.ok(!context.includes(unread), unread);
+    assert.ok(logs.some((l) => /S-1 rules example\/rules@1111111: 3 file\(s\)/.test(l)));
+  });
+
+  test("without rules.json the commit comes from the ref; with neither the run is refused; rules fetched for another repository are refused", async () => {
+    const named = await run({ script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n", source: false }), ref: `example/rules@${RULES_SHA}` } });
+    assert.equal(named.result.conclusion, "success", named.result.checkSummary);
+    assert.deepEqual(readRecord(named.result).run.versions.rules, { repo: "example/rules", sha: RULES_SHA });
+
+    const unnamed = await run({ script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n", source: false }) } });
+    assert.notEqual(unnamed.result.conclusion, "success");
+    assert.match(unnamed.result.checkSummary + unnamed.logs.join("\n"), /--rules-ref/);
+
+    const other = await run({ script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n", source: { for: "example/other" } }) } });
+    assert.notEqual(other.result.conclusion, "success");
+    assert.match(other.result.checkSummary + other.logs.join("\n"), /fetched for example\/other, not example\/widget/);
+
+    const disagree = await run({ script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n" }), ref: `example/rules@${"2".repeat(40)}` } });
+    assert.notEqual(disagree.result.conclusion, "success");
+  });
+
+  test("a central repos/<name>/REVIEW.md onboards a repository with none of its own; the organization's alone does not (Q-66)", async () => {
+    const fixture = copyFixture("basic");
+    rmSync(join(fixture, "base", "REVIEW.md"));
+    const central = await run({ dir: fixture, script: basicScript(), rules: { dir: rulesDir({ repo: "# widget\n\n## Skip these paths\n\n- `go.sum`\n" }) } });
+    assert.equal(central.result.conclusion, "success", central.result.checkSummary);
+    assert.equal(readRecord(central.result).run.files.find((f) => f.path === "go.sum")?.excluded, 'rules:repos/widget/REVIEW.md "Skip these paths": go.sum');
+
+    const orgOnly = await run({ dir: fixture, script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n" }) } });
+    assert.equal(orgOnly.result.conclusion, "skipped");
+    assert.equal(readRecord(orgOnly.result).run.result.skipKind, "not-onboarded");
+  });
+
+  test("on a PR to the rules repository itself, org/ and repos/ are knowledge the PR edits (C-3)", async () => {
+    const fixture = copyFixture("basic");
+    const pr = JSON.parse(readFileSync(join(fixture, "pr.json"), "utf8")) as { repo: string };
+    pr.repo = "example/rules";
+    writeFileSync(join(fixture, "pr.json"), JSON.stringify(pr));
+    const diff = readFileSync(join(fixture, "pr.diff"), "utf8").replaceAll("pkg/store/zz_generated.go", "org/zz_generated.go");
+    writeFileSync(join(fixture, "pr.diff"), diff);
+    const { result } = await run({ dir: fixture, script: basicScript(), rules: { dir: rulesDir({ org: "# Org\n", source: { for: "example/rules" } }) } });
+    const context = readFileSync(join(result.runDir!, "inputs", "context.md"), "utf8");
+    assert.match(context, /This PR edits `org\/zz_generated.go`\. The versions below are the base branch's/);
   });
 });
 

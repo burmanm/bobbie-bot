@@ -34,3 +34,4 @@ export { BOT_VERSION, PI_PINNED_VERSION } from "./version.ts";
 export * from "./history.ts";
 export * from "./review-areas.ts";
 export * from "./scope.ts";
+export * from "./rules.ts";

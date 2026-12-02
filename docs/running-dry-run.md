@@ -242,6 +242,30 @@ The root `REVIEW.md` is still what onboards a repository.
 - A PR's edit to any `REVIEW.md` is reviewed like other changes; the base
   versions apply (C-3).
 
+## Central rules
+
+An organization's rules repository (R-9) adds to a repository's own
+knowledge: `org/` for every repository, `repos/<name>/` for one. Give a
+clone of it with `--rules-dir`, and name the commit it holds with
+`--rules-ref owner/name@<40-hex SHA>`; the run record stores both, and a
+run without the commit is refused. The gate's copy in CI carries a
+`rules.json` that names it instead.
+
+```bash
+node src/cli/main.ts review --dry-run --pr example/widget#12 --rules-dir ~/src/example-rules --rules-ref "example/rules@$(git -C ~/src/example-rules rev-parse HEAD)" --model reviewer="$REVIEWER_MODEL" --model verifier="$VERIFIER_MODEL"
+```
+
+- Only `REVIEW.md`, `<name>-guidelines.md` and `guards.yaml` directly in
+  `org/` and `repos/<name>/` are read; `<name>` is the reviewed
+  repository's name without the owner.
+- The reviewer gets them before the repository's own files: organization,
+  then central per-repository, then the repository's `REVIEW.md`, which
+  wins on conflict.
+- Their skip paths and nit caps combine as area files do: every skip path
+  applies, and the strictest cap holds.
+- A central `repos/<name>/REVIEW.md` onboards a repository that has no
+  `REVIEW.md` of its own; `org/REVIEW.md` alone does not.
+
 ## Time limits
 
 | Limit | Default | Flag | YAML |
