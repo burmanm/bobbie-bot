@@ -908,9 +908,11 @@ organization, changed only through merged pull requests, holding
 org/REVIEW.md                 every repository of the organization
 org/<name>-guidelines.md
 org/guards.yaml               guards for auto-merge rules (R-10)
+org/automerge.yaml            auto-merge rules (R-10)
 repos/<name>/REVIEW.md        one repository, <name> without the owner
 repos/<name>/<name>-guidelines.md
 repos/<name>/guards.yaml
+repos/<name>/automerge.yaml
 ```
 
 Nothing else is read. The reviewer gets the organization's files first,

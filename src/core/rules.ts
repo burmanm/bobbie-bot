@@ -10,7 +10,7 @@
  *
  * In each level directory the bot reads `REVIEW.md` (the same headings as a
  * repository's own), `<name>-guidelines.md` files and, for R-10,
- * `guards.yaml`. Nothing else, and nothing in subdirectories (Q-64).
+ * `guards.yaml` and `automerge.yaml`. Nothing else, and nothing in subdirectories (Q-64).
  *
  * Precedence (R-9): review guidance goes to the reviewer most specific
  * last: organization, then central per-repository, then the repository's
@@ -74,11 +74,13 @@ export function rulesLevelDir(level: RulesLevel, reviewedRepo: string): string {
 
 export const RULES_REVIEW_MD = "REVIEW.md";
 export const RULES_GUARDS = "guards.yaml";
+/** Auto-merge rules (R-10, core/automerge.ts). */
+export const RULES_AUTOMERGE = "automerge.yaml";
 const GUIDELINES_RE = /^[A-Za-z0-9._-]+-guidelines\.md$/;
 
 /** A file name the bot reads in a level directory (Q-64). */
 export function isRulesFileName(name: string): boolean {
-  return name === RULES_REVIEW_MD || name === RULES_GUARDS || GUIDELINES_RE.test(name);
+  return name === RULES_REVIEW_MD || name === RULES_GUARDS || name === RULES_AUTOMERGE || GUIDELINES_RE.test(name);
 }
 
 export function isGuidelinesName(name: string): boolean {
