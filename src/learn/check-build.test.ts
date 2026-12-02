@@ -15,6 +15,7 @@ import { requireExplicitBareRepository } from "../core/git-env.ts";
 import { DirectoryStore } from "../store/index.ts";
 import { runLearnCommand } from "../cli/learn.ts";
 import { fillCheckStore, makeCheckRepo, REVIEW_MD } from "./checks-testing.ts";
+import { scopedFiles } from "./check-build.ts";
 
 const work = realpathSync(mkdtempSync(join(tmpdir(), "learn-check-")));
 const saved = { ...process.env };
@@ -75,6 +76,30 @@ test("in-process and in sh: the same hits, the same file count; .review/ never s
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /checked 1 file\(s\), nothing found/);
   assert.throws(() => checkScript("0123456789ab", { ...spec, pattern: "a'; touch /tmp/x; '" }, "x"), /unsafe/);
+});
+
+test("a whole-tree check skips .git (and any nested .git) and binary files, in sh as in-process", () => {
+  const spec: CheckSpec = { pattern: "items\\[", dir: ".", ignoreCase: false };
+  const root = join(work, `git${n++}`);
+  const files: Record<string, string> = {
+    "a.go": "s.items[k] = v\n",
+    ".git/objects/pack/x.txt": "items[\n",
+    ".git/HEAD": "items[ in a ref\n",
+    "vendor/mod/.git/config": "items[\n",
+    "bin.dat": "items[\u0000binary\n",
+  };
+  for (const [p, t] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, p)), { recursive: true });
+    writeFileSync(join(root, p), t);
+  }
+  const inProcess = runCheck(spec, scopedFiles(root, spec));
+  assert.deepEqual(inProcess, { checked: 2, hits: [{ path: "a.go", line: 1, text: "s.items[k] = v" }] }, "a.go and bin.dat are looked at");
+  const script = join(work, `check-git-${n}.sh`);
+  writeFileSync(script, checkScript("0123456789ab", spec, "test"));
+  const r = spawnSync("sh", [script, root], { encoding: "utf8" });
+  assert.equal(r.status, 1, r.stderr);
+  assert.deepEqual(r.stdout.trim().split("\n").map((l) => l.replace(/^\.\//, "")), ["a.go:1:s.items[k] = v"]);
+  assert.match(r.stderr, /checked 2 file\(s\)/);
 });
 
 async function build(o: { source?: string } = {}) {

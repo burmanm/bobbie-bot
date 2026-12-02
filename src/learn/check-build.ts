@@ -52,7 +52,7 @@ export function scopedFiles(root: string, spec: CheckSpec): Map<string, string> 
     }
     for (const n of names) {
       const path = rel === "" ? n : `${rel}/${n}`;
-      if (path === ".git" || path === ".review") continue;
+      if (n === ".git" || path === ".review") continue;
       const st = lstatSync(join(root, path));
       if (st.isSymbolicLink()) continue;
       if (st.isDirectory()) walk(path);

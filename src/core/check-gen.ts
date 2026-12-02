@@ -17,7 +17,8 @@
  * which Go and most linters skip, so the fixtures are not built):
  * `check.sh <root>` exits 1 on a hit; `test.sh` runs it on `must-flag/`
  * (must exit 1) and `must-not-flag/` (must exit 0). The check never scans
- * `.review/`, so its own fixtures do not trip it.
+ * `.review/`, so its own fixtures do not trip it, nor any `.git`
+ * directory; a binary file is counted but never a hit (`grep -I`).
  */
 import type { GrepSpec } from "./script-census.ts";
 
@@ -91,6 +92,8 @@ function nameRegExp(glob: string): RegExp {
 /** Whether a repository-relative path is one the check scans. */
 export function inScope(spec: CheckSpec, path: string): boolean {
   if (path === ".review" || path.startsWith(".review/")) return false;
+  // Git's own files, at any depth (a submodule, a vendored checkout), as `find -name .git -prune`.
+  if (path.split("/").includes(".git")) return false;
   if (spec.dir !== "." && !path.startsWith(`${spec.dir}/`)) return false;
   return spec.name === undefined || nameRegExp(spec.name).test(path.split("/").at(-1)!);
 }
@@ -107,6 +110,8 @@ export function runCheck(spec: CheckSpec, files: ReadonlyMap<string, string>): C
   for (const [path, text] of [...files].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!inScope(spec, path)) continue;
     run.checked++;
+    // A binary file is looked at but never a hit, as `grep -I`.
+    if (text.includes("\u0000")) continue;
     text.split("\n").forEach((line, i) => {
       if (re.test(line.replace(/\r$/, ""))) run.hits.push({ path, line: i + 1, text: line });
     });
@@ -120,7 +125,7 @@ const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 export function checkScript(id: string, spec: CheckSpec, about: string): string {
   if (!/^[0-9a-f]{12}$/.test(id)) throw new Error(`invalid check id: ${JSON.stringify(id)}`);
   if (unsafePattern(spec.pattern) !== undefined) throw new Error("unsafe pattern");
-  const find = `find ${sq(spec.dir)} -path ./.review -prune -o -type f${spec.name === undefined ? "" : ` -name ${sq(spec.name)}`} -print`;
+  const find = `find ${sq(spec.dir)} \\( -path ./.review -o -name .git \\) -prune -o -type f${spec.name === undefined ? "" : ` -name ${sq(spec.name)}`} -print`;
   return [
     "#!/bin/sh",
     `# review-bot check ${id}: ${about.replace(/[\r\n]+/g, " ")}`,
@@ -131,7 +136,7 @@ export function checkScript(id: string, spec: CheckSpec, about: string): string 
     `pattern=${sq(spec.pattern)}`,
     `files=$(${find} 2>/dev/null || true)`,
     'checked=$(printf "%s" "$files" | grep -c . || true)',
-    `hits=$(printf "%s\\n" "$files" | while IFS= read -r f; do [ -n "$f" ] && grep -nHE${spec.ignoreCase ? "i" : ""} -- "$pattern" "$f" || true; done)`,
+    `hits=$(printf "%s\\n" "$files" | while IFS= read -r f; do [ -n "$f" ] && grep -nHIE${spec.ignoreCase ? "i" : ""} -- "$pattern" "$f" || true; done)`,
     'if [ -n "$hits" ]; then',
     '  printf "%s\\n" "$hits"',
     `  echo "review-bot check ${id}: found (checked $checked file(s))" >&2`,
