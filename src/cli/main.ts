@@ -20,6 +20,8 @@
  *                                           drafts, replay, report issue
  *   review-bot eval --corpus <file> ...     replay an eval corpus per
  *                                           variant, offline metrics (E-4)
+ *   review-bot compare <a.json> <b.json>    an independent review against
+ *                                           the bot's (L-7)
  *
  * A dry run reads the PR (GitHub read-only through `gh`, or a fixture), runs
  * the pipeline, and prints the would-be review instead of posting it. A live
@@ -39,6 +41,7 @@ import { HARVEST_USAGE, runHarvestCommand } from "./harvest.ts";
 import { LAUNCH_USAGE, runLaunch } from "./launch.ts";
 import { LEARN_USAGE, runLearnCommand } from "./learn.ts";
 import { LEARN_CHECKS_USAGE } from "./learn-checks.ts";
+import { COMPARE_USAGE, runCompareCommand } from "./compare.ts";
 import { METRICS_USAGE, runMetricsCommand } from "./metrics.ts";
 import { REPORT_USAGE, runReportCommand } from "./report.ts";
 import { type Io, type LiveDeps, REVIEW_OPTIONS_USAGE, runReviewCommand } from "./review.ts";
@@ -64,6 +67,7 @@ ${REPORT_USAGE}
 ${METRICS_USAGE}
 ${LEARN_USAGE}${LEARN_CHECKS_USAGE}
 ${EVAL_USAGE}
+${COMPARE_USAGE}
 ${CI_USAGE}`;
 
 const processIo: Io = {
@@ -81,6 +85,7 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
   if (command === "metrics") return runMetricsCommand(rest, io);
+  if (command === "compare") return runCompareCommand(rest, io);
   if (command === "learn") {
     // validate replays PRs through the pipeline, checks reads trees with git: the same git guard as eval (C-3a).
     if (rest[0] === "validate" || rest[0] === "checks") requireExplicitBareRepository(process.env);

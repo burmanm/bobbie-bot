@@ -151,6 +151,26 @@ Markdown can be pasted into a PR or an issue (H-51). To judge a finding,
 open its `run-<n>.review.json`; to record the verdict, add a label with its
 fingerprint (the full value is in `eval.json`) to the case.
 
+## 5. Compare with an independent review
+
+A review written elsewhere, by a person or a stronger model in an
+interactive session (L-7), can be put next to a replay and diffed
+mechanically. Save it in GitHub's review payload shape (`{"commit_id",
+"body", "comments": [{"path", "line", "start_line", "body"}]}`, or the
+bot's own dry-run output), with each comment's first word its tag
+(`Important`, `Nit`, `Pre-existing`):
+
+```bash
+node src/cli/main.ts compare human-review.json eval-out/candidate/case-1
+node src/cli/main.ts compare human-review.json bot-dry-run.json --tolerance 2 --format json
+```
+
+Against a case directory it reads every `run-<n>.review.json`: for each
+imported comment, in how many runs the bot commented on the same lines
+(and how often with the same tag), and every place the bot commented on
+that the imported review did not. A match is a place, not a verdict. Only
+inline comments are compared.
+
 ## Limits
 
 - A hit is an overlap, not proof (E-6). Until verdicts are labelled, the
