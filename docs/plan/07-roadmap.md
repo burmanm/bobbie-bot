@@ -374,6 +374,19 @@ so it can be built next to R-4 to R-7 rather than after them.
   are rendered inert: escaped, no links to other hosts (H-51,
   [S-7](03-review-pipeline.md#s-7--publish)).
 
+Built on R-3 (the per-PR records and the Loop A report's JSON) and R-10
+(the verdicts in the run records and the shadow outcomes); nothing new is
+collected.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | The console's data from the store alone (A-7, O-1): per organization and repository the Loop A report's JSON, and per PR its metrics, outcomes, runs (cost, conclusion, findings by tag, verdict) and a timeline of what happened, in time order | A fixture store gives the expected data; the same store gives the same bytes; no clock is read |
+| 2 | Static pages from that data: an index of organizations and repositories, a page per repository with every table of the R-3 report and the auto-merge shadow table, a page per PR with its numbers, runs, findings, verdicts and timeline | Every number of the report's JSON is on the repository page; text from the PR, the model or replies is escaped and inert, no link leaves the site, no script; the pages forbid everything but inline style |
+| 3 | `review-bot console --store --out` writes the pages and the data | On a fixture store, every harvested repository and PR has its page; two builds are identical; the command reads no token and no network |
+| 4 | The reports repository's workflow builds the console from its store and keeps it as an artifact; publishing it as GitHub Pages only when the owner opts in, and never a private repository's as a public site (C-7) | The build job has `contents: read` only and no secret; the Pages job runs only on opt-in, with `pages: write` and `id-token: write` only, and not for a private repository unless the owner says its Pages site is private |
+
 Exit: every number in the R-3 report, and each PR's timeline, can be
 browsed for every harvested repository, rebuilt from the store alone.
 
@@ -715,3 +728,4 @@ until the owner decides otherwise.
 | Q-76 | When is a verdict recorded (R-10 step 2 "on every run")? | **As built:** on every run of the review job, skips and failures included, when at least one `automerge.yaml` was read (a repository with no rules gets no verdict field). It is computed when the check is completed, so it sees the final conclusion, the findings as published and the rechecks. The gate's own records (not authorized, CI failed, superseded) have no verdict: the gate loads no rules, and those PRs are not eligible anyway |
 | Q-77 | What counts as "what followed" a would-have-merged verdict (R-10 step 3), and for how long is it watched? | **As built:** after the first eligible verdict of the PR (its run's end): reviews requesting changes by people other than the author, review threads people opened (bots' are not counted), new heads pushed, and a revert, which is a merged PR of the same repository whose title starts `Revert "` and whose body starts `Reverts <owner/name>#<n>` (GitHub's revert button; a hand-written revert is missed). Clean means no change request, no person's thread and no revert; pushes alone do not make it unclean, since the author may push for any reason. The harvest reads such a PR again for 14 days after it ended; a later revert is missed. "Missed findings" (O-1) are not compared to the verdict time |
 | Q-78 | How is the verdict published (R-10 step 4, "a check run, or the output of the existing check")? | **As built:** in the existing `ai-review/<name>` check's summary, a block of `- key: value` lines ending it, only when the operator sets `reviewBot.autoMerge.publish` (off by default). Not a second check run: one check per head already exists, its identity is the one review-process trusts, and a new head's check supersedes it. Every verdict is published once on, shadow ones and not eligible ones included, so the state workflow must check `mode: act` itself. The summary passes through the inert-Markdown filter like the rest; reasons are capped at five |
+| Q-79 | What does the console show beyond the Loop A report (R-8)? | **As built:** per repository, the report's JSON as it is; per PR, its metrics record, outcome counts, every run (gate records included) with cost, conclusion, findings published by tag, models and auto-merge verdict, every finding with its status (dropped ones too, with the reason) and outcome, and a timeline built from those records: ready, runs, first bot review, verdicts, "a rule would have merged it", decided outcomes, hand-over to people, merge or close. No login, no comment text beyond the one-line reasons the outcome records already hold (O-4). A PR with run records but no metrics record yet is shown with state `unknown`. All PRs are shown whatever `--since` says; `--since` limits only the report's weeks |
