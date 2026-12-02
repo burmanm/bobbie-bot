@@ -12,7 +12,7 @@
  * so a harvest can be repeated and a reports repository gets no empty commits.
  */
 import { Type, type Static } from "typebox";
-import type { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
+import type { CheckProposal, LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts } from "../core/index.ts";
 
 export const HARVEST_STATE_SCHEMA_VERSION = 1;
 
@@ -42,6 +42,8 @@ export interface Store {
   putRunRecord(record: RunRecord, scripts?: SavedScripts): Promise<PutResult>;
   /** Run records of a repository, or of one PR, oldest first. */
   listRunRecords(repo: string, prNumber?: number): Promise<RunRecord[]>;
+  /** The same, each with the saved scripts stored next to it (A-6), when there are any (R-6). */
+  listRunsWithScripts(repo: string, prNumber?: number): Promise<Array<{ record: RunRecord; scripts?: SavedScripts }>>;
   /** Replaces the PR's outcomes; unchanged findings and counts write nothing, whatever `generatedAt` says. */
   putOutcomes(outcomes: PrOutcomes): Promise<PutResult>;
   getOutcomes(repo: string, prNumber: number): Promise<PrOutcomes | undefined>;
@@ -61,6 +63,10 @@ export interface Store {
   getProposal(repo: string, id: string): Promise<LearnProposal | undefined>;
   /** By id. */
   listProposals(repo: string): Promise<LearnProposal[]>;
+  /** Check proposals (R-6, L-5), one per id; written by the learn job. */
+  putCheckProposal(proposal: CheckProposal): Promise<PutResult>;
+  /** By id. */
+  listCheckProposals(repo: string): Promise<CheckProposal[]>;
 }
 
 export class StoreError extends Error {

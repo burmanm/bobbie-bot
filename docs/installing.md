@@ -674,6 +674,51 @@ node src/cli/main.ts learn validate --store ~/review-store --repo k8ssandra/cass
 - It reads the PRs with `gh` and runs the pipeline like `eval`: keep it away
   from tokens that can write.
 
+### Promotion to checks (R-6)
+
+`review-bot learn checks` looks at what could move from the model to the
+repository's CI (L-5). From the store alone it counts the saved codemode
+scripts of the reviews (`scripts.json`, A-6) by class (detector, one-off
+search, other, not replayable) and lists each check candidate of the learn
+report (fixed findings, mostly marked mechanizable, over 3 PRs) with the
+scripts that produced its findings.
+
+```bash
+node src/cli/main.ts learn checks --store ~/review-store --repo k8ssandra/cass-operator > checks.md
+```
+
+With `--repo-dir` (a local clone that holds the reviewed heads: `git fetch
+origin 'refs/pull/*/head:refs/remotes/pr/*'`) it adds fixtures from
+history for each candidate: the flagged lines at the reviewed head (must
+flag) and the same file at the PR's next reviewed head (must not flag).
+The trees are extracted under `--work` (default a temporary directory) and
+only read.
+
+`--replay` then replays each detector script behind a candidate on those
+trees with pi's replay, without a model (`codemode` with `grep`, `find`
+and `ls` only, read-only), and says whether it *holds*: it reports every
+flagged line and none of them in the fixed versions. The scripts are
+model-written and read PR content, so run this where you run `eval`, with
+no token and no model key in the environment.
+
+`--build` makes a **check proposal** from each detector that held (L-5): a
+shell script for the repository's CI under `.review/checks/<id>/`
+(`check.sh [root]` exits 1 on a hit and prints how many files it checked),
+the flagged and fixed files as `must-flag/` and `must-not-flag/` fixtures,
+and `test.sh`, which must see the check fail on the first and pass on the
+second. The bot runs the check in-process on the fixtures and over
+`--default-ref` (default the clone's `HEAD`) and lists the hits there as
+probable false positives. The proposal, with the cited `REVIEW.md` line to
+delete, is stored as `learn/checks/<id>.json`; commit it to the reports
+repository so the learn workflow can open its PR.
+
+With learn PRs switched on, the workflow's `propose` job opens a PR for
+each ready check proposal too: it adds `.review/checks/<id>/` and removes
+the `REVIEW.md` line the check replaces, within the same budget. The PR
+does not touch CI: add `sh .review/checks/<id>/test.sh && sh
+.review/checks/<id>/check.sh` to the check command and CI (push to the PR's
+branch) before merging, or the line goes with nothing in its place.
+
 ## Security
 
 The PR's content is untrusted input: its files, `go.mod`, description,

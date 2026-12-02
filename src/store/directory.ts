@@ -8,6 +8,7 @@
  *   <root>/<owner>/<repo>/<name>/metrics/pr-<N>.json
  *   <root>/<owner>/<repo>/<name>/harvest.json
  *   <root>/<owner>/<repo>/<name>/learn/proposals/<id>.json   (R-5, L-4)
+ *   <root>/<owner>/<repo>/<name>/learn/checks/<id>.json      (R-6, L-5)
  *
  * `<name>` is the reviewer's, as in its check run `ai-review/<name>`.
  *
@@ -24,7 +25,7 @@ import { mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { TSchema } from "typebox";
 import { Value } from "typebox/value";
-import { LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
+import { CheckProposal, LearnProposal, PrMetrics, PrOutcomes, RunRecord, SavedScripts, type SavedScripts as SavedScriptsT } from "../core/index.ts";
 import { HarvestState, type PutResult, type Store, StoreError } from "./types.ts";
 
 /** A reviewer name, as action/run.sh accepts it. */
@@ -133,19 +134,40 @@ export class DirectoryStore implements Store {
   }
 
   async listRunRecords(repo: string, prNumber?: number): Promise<RunRecord[]> {
+    return (await this.readRuns(repo, prNumber, false)).map((r) => r.record);
+  }
+
+  async listRunsWithScripts(repo: string, prNumber?: number): Promise<Array<{ record: RunRecord; scripts?: SavedScriptsT }>> {
+    return this.readRuns(repo, prNumber, true);
+  }
+
+  private async readRuns(repo: string, prNumber: number | undefined, withScripts: boolean): Promise<Array<{ record: RunRecord; scripts?: SavedScriptsT }>> {
     const runs = join(this.repoDir(repo), "runs");
     const dirs = prNumber === undefined ? (await listDir(runs)).filter((d) => PR_DIR_RE.test(d)) : [prDir(prNumber)];
-    const out: RunRecord[] = [];
+    const out: Array<{ record: RunRecord; scripts?: SavedScriptsT }> = [];
     for (const d of dirs) {
       for (const f of await listDir(join(runs, d))) {
         if (!RUN_FILE_RE.test(f)) continue;
         const path = join(runs, d, f);
         const value = await readJson(path);
         if (!Value.Check(RunRecord, value)) throw new StoreError(`${path}: not a valid run record: ${errorsOf(RunRecord, value)}`);
-        out.push(value);
+        const entry: { record: RunRecord; scripts?: SavedScriptsT } = { record: value };
+        if (withScripts) {
+          const sPath = path.replace(/\.json$/, ".scripts.json");
+          const scripts = await readJson(sPath);
+          if (scripts !== undefined) {
+            if (!Value.Check(SavedScripts, scripts)) throw new StoreError(`${sPath}: not valid saved scripts: ${errorsOf(SavedScripts, scripts)}`);
+            entry.scripts = scripts;
+          }
+        }
+        out.push(entry);
       }
     }
-    return out.sort((a, b) => (a.run.startedAt < b.run.startedAt ? -1 : a.run.startedAt > b.run.startedAt ? 1 : a.run.runId < b.run.runId ? -1 : a.run.runId > b.run.runId ? 1 : 0));
+    const k = (r: RunRecord) => [r.run.startedAt, r.run.runId] as const;
+    return out.sort((a, b) => {
+      const [x, y] = [k(a.record), k(b.record)];
+      return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0;
+    });
   }
 
   private outcomesPath(repo: string, prNumber: number): string {
@@ -271,6 +293,30 @@ export class DirectoryStore implements Store {
       if (id === undefined) continue;
       const p = await this.getProposal(repo, id);
       if (p !== undefined) out.push(p);
+    }
+    return out;
+  }
+
+  async putCheckProposal(proposal: CheckProposal): Promise<PutResult> {
+    if (!Value.Check(CheckProposal, proposal)) throw new StoreError(`not a valid check proposal: ${errorsOf(CheckProposal, proposal)}`);
+    if (!PROPOSAL_ID_RE.test(proposal.id)) throw new StoreError(`invalid check id: ${JSON.stringify(proposal.id)}`);
+    const path = join(this.repoDir(proposal.repo), "learn", "checks", `${proposal.id}.json`);
+    const existing = await readFile(path, "utf8").catch(() => undefined);
+    // Unchanged content writes nothing, whatever the data time says.
+    if (existing !== undefined && storedJson({ ...(JSON.parse(existing) as object), generatedAt: "" }) === storedJson({ ...proposal, generatedAt: "" })) return { path, changed: false };
+    await mkdir(join(path, ".."), { recursive: true });
+    await writeAtomic(path, storedJson(proposal));
+    return { path, changed: true };
+  }
+
+  async listCheckProposals(repo: string): Promise<CheckProposal[]> {
+    const out: CheckProposal[] = [];
+    const dir = join(this.repoDir(repo), "learn", "checks");
+    for (const f of await listDir(dir)) {
+      if (!PROPOSAL_FILE_RE.test(f)) continue;
+      const value = await readJson(join(dir, f));
+      if (!Value.Check(CheckProposal, value)) throw new StoreError(`${join(dir, f)}: not a valid check proposal: ${errorsOf(CheckProposal, value)}`);
+      out.push(value);
     }
     return out;
   }

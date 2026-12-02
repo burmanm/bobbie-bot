@@ -1,5 +1,8 @@
 /**
- * Learn PRs (R-5 step 6; L-4 step 7, L-8). For one reviewed repository:
+ * Learn PRs (R-5 step 6; L-4 step 7, L-8), and check PRs (R-6 step 5; L-5
+ * step 5: the check, its fixtures and test added, the line it replaces
+ * removed, in one PR, under the same budget and markers). For one reviewed
+ * repository:
  * each stored proposal that was drafted and validated by a replay with a
  * real model (`pass`, not scripted: E-4) becomes a PR against the default
  * branch, unless
@@ -17,14 +20,17 @@
 import { createHash } from "node:crypto";
 import {
   applyReviewMdEdit,
+  checkMarker,
+  CHECKS_DIR,
   type LearnProposal,
+  renderCheckPr,
   proposalBranch,
   proposalMarker,
   renderProposalPr,
 } from "../core/index.ts";
 import type { GitHubClient } from "../platform/github-client.ts";
 import type { Store } from "../store/index.ts";
-import { listLabelled, openLearnPr, readReviewMd } from "./learn-github.ts";
+import { fileExists, listLabelled, openLearnPr, readReviewMd } from "./learn-github.ts";
 
 export const DEFAULT_MAX_OPEN = 2;
 
@@ -70,7 +76,9 @@ export async function proposeForRepo(o: ProposeOptions): Promise<ProposeResult> 
     if (why === undefined) ready.push(p);
     else if (p.status === "drafted") result.skipped.push({ id: p.id, reason: why });
   }
-  if (ready.length === 0) return result;
+  // R-6 step 5: check proposals share the budget and the no-duplicates rule; learn proposals go first.
+  const checks = (await o.store.listCheckProposals(o.repo)).filter((c) => c.status === "ready").sort((a, b) => b.prs.length - a.prs.length || (a.id < b.id ? -1 : 1));
+  if (ready.length === 0 && checks.length === 0) return result;
   ready.sort((a, b) => b.cluster.prs.length - a.cluster.prs.length || (a.id < b.id ? -1 : 1));
 
   const labelled = await listLabelled(o.client, o.repo);
@@ -105,7 +113,7 @@ export async function proposeForRepo(o: ProposeOptions): Promise<ProposeResult> 
       const r = await openLearnPr(o.client, o.repo, {
         branch: proposalBranch(p.id),
         base: { branch: at.branch, commit: at.commit },
-        reviewMd: { text: edited.text, blobSha: at.blobSha },
+        files: [{ path: "REVIEW.md", text: edited.text, blobSha: at.blobSha }],
         commitMessage: `review-bot learn: ${pr.title.replace(/^REVIEW\.md: /, "")}`,
         title: pr.title,
         body: pr.body,
@@ -117,6 +125,52 @@ export async function proposeForRepo(o: ProposeOptions): Promise<ProposeResult> 
       const msg = e instanceof Error ? e.message : String(e);
       result.errors.push({ id: p.id, error: msg });
       log(`learn propose ${o.repo} ${p.id}: failed: ${msg}`);
+    }
+  }
+  for (const c of checks) {
+    const seen = labelled.find((i) => i.body.includes(checkMarker(c.id, c.name)));
+    if (seen !== undefined) {
+      result.skipped.push({ id: c.id, reason: `already proposed: ${seen.isPr ? "PR" : "issue"} ${seen.number}, ${seen.merged ? "merged" : seen.state}` });
+      continue;
+    }
+    if (open >= max) {
+      result.waiting.push(c.id);
+      continue;
+    }
+    const files: Array<{ path: string; text: string; blobSha?: string }> = [...c.files];
+    if (c.reviewMd.delete !== undefined) {
+      if (at.text === undefined || at.blobSha === undefined || sha256(at.text) !== c.reviewMd.sha256) {
+        result.skipped.push({ id: c.id, reason: `REVIEW.md on ${at.branch} changed since the check was built; build it again` });
+        continue;
+      }
+      const edited = applyReviewMdEdit(at.text, c.reviewMd.delete);
+      if (!edited.ok || sha256(edited.text) !== c.reviewMd.editedSha256) {
+        result.skipped.push({ id: c.id, reason: "the REVIEW.md line no longer deletes as built" });
+        continue;
+      }
+      files.push({ path: "REVIEW.md", text: edited.text, blobSha: at.blobSha });
+    }
+    try {
+      if (await fileExists(o.client, o.repo, `${CHECKS_DIR}/${c.id}/check.sh`, at.commit)) {
+        result.skipped.push({ id: c.id, reason: "the check's files are already on the default branch" });
+        continue;
+      }
+      const pr = renderCheckPr(c, { serverUrl: o.serverUrl, commit: at.commit });
+      const r = await openLearnPr(o.client, o.repo, {
+        branch: proposalBranch(c.id),
+        base: { branch: at.branch, commit: at.commit },
+        files,
+        commitMessage: `review-bot learn: check ${c.id} (L-5)`,
+        title: pr.title,
+        body: pr.body,
+      });
+      open++;
+      result.opened.push({ id: c.id, number: r.number });
+      log(`learn propose ${o.repo} check ${c.id}: opened PR ${r.number}`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      result.errors.push({ id: c.id, error: msg });
+      log(`learn propose ${o.repo} check ${c.id}: failed: ${msg}`);
     }
   }
   return result;

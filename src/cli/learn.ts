@@ -93,7 +93,10 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   or issue already carries it (open, merged or closed: a
                   rejected proposal does not come back), not over
                   --max-open open learn PRs, not when REVIEW.md changed
-                  since drafting (L-8). GH_TOKEN: an App installation token
+                  since drafting (L-8). Ready check proposals (learn checks
+                  --build) become PRs the same way, under the same budget:
+                  the check, its fixtures and test added, the REVIEW.md line
+                  it replaces removed (L-5). GH_TOKEN: an App installation token
                   with contents: write, pull-requests: write, issues: write
                   on the repository (C-5); user tokens are refused
   review-bot learn publish --dir <dir> --issue-repo o/r [--name main]
@@ -111,6 +114,8 @@ export interface LearnDeps {
   env?: Record<string, string | undefined>;
   fetch?: FetchLike;
   signal?: AbortSignal;
+  /** Tests: the replayer of `checks --replay` (default pi's, without a model). */
+  replayer?: () => Promise<import("../learn/hold.ts").Replayer>;
   /** Tests: how `validate` reads a case and a merge base (default: GitHub through `gh`). */
   validate?: Pick<ValidateOptions, "source" | "resolveBase" | "now">;
 }
@@ -142,7 +147,8 @@ export async function runLearnCommand(argv: string[], io: Io, deps: LearnDeps = 
   if (sub === "draft") return runLearnDraft(rest, io, deps);
   if (sub === "validate") return runLearnValidate(rest, io, deps);
   if (sub === "propose") return runLearnPropose(rest, io, deps);
-  io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}`);
+  if (sub === "checks") return (await import("./learn-checks.ts")).runLearnChecks(rest, io, deps);
+  io.stderr(`learn: ${sub === undefined ? "a subcommand is required" : `unknown subcommand ${JSON.stringify(sub)}`}\n\n${LEARN_USAGE}${(await import("./learn-checks.ts")).LEARN_CHECKS_USAGE}`);
   return 2;
 }
 

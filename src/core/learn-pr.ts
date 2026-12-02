@@ -11,6 +11,7 @@
  */
 import { ACTION_TEXT, capMarkdown, MAX_ISSUE_BODY, threadLink } from "./learn.ts";
 import type { LearnProposal } from "./learn-proposal.ts";
+import type { CheckProposal } from "./check-proposal.ts";
 import { codeSpan, safeText } from "./markdown.ts";
 import { markdownTable, untrustedCell } from "./report.ts";
 
@@ -23,6 +24,18 @@ export function proposalMarker(id: string, name: string): string {
   if (!ID_RE.test(id)) throw new Error(`invalid proposal id: ${JSON.stringify(id)}`);
   if (!NAME_RE.test(name)) throw new Error(`invalid reviewer name: ${JSON.stringify(name)}`);
   return `<!-- review-bot:learn-proposal id=${id} name=${name} -->`;
+}
+
+/**
+ * Why a learn PR may not write a repository-relative path, or undefined when
+ * it may: each segment of `A-Za-z0-9._-` only, no `.` or `..`, nothing under
+ * `.github/` (no workflow edits, Q-63).
+ */
+export function unwritablePath(path: string): string | undefined {
+  if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(path)) return "only letters, digits, . _ - and / are written";
+  if (path.split("/").some((x) => x === "." || x === "..")) return "no . or .. segments";
+  if (path === ".github" || path.startsWith(".github/")) return "nothing under .github/";
+  return undefined;
 }
 
 /** The branch a proposal is pushed to (L-8 "least privilege": `agent/*` only). */
@@ -102,4 +115,60 @@ export function renderProposalPr(p: LearnProposal, o: ProposalPrOptions): { titl
     "",
   );
   return { title: proposalTitle(p), body: capMarkdown(out.join("\n"), MAX_ISSUE_BODY, "The proposal file in the reports repository has everything.") };
+}
+
+// ---- check PRs (R-6 step 5; L-5 step 5) ------------------------------------------
+
+/** The marker in a check PR's body. */
+export function checkMarker(id: string, name: string): string {
+  if (!ID_RE.test(id)) throw new Error(`invalid check id: ${JSON.stringify(id)}`);
+  if (!NAME_RE.test(name)) throw new Error(`invalid reviewer name: ${JSON.stringify(name)}`);
+  return `<!-- review-bot:learn-check id=${id} name=${name} -->`;
+}
+
+export function checkTitle(p: CheckProposal): string {
+  const where = p.pattern.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 60);
+  return `Check: ${p.category} findings in ${where} move to CI${p.reviewMd.delete === undefined ? "" : ", REVIEW.md line removed"} (learn check ${p.id})`;
+}
+
+export function renderCheckPr(p: CheckProposal, o: ProposalPrOptions): { title: string; body: string } {
+  if (p.status !== "ready") throw new Error(`check ${p.id} is not ready`);
+  const dir = `.review/checks/${p.id}`;
+  const out: string[] = [checkMarker(p.id, p.name), ""];
+  out.push(
+    "The review-bot learn job proposes moving a class of review finding from the model to a deterministic check (L-5). " +
+      "The bot does not run or host the check: it runs in this repository's CI once wired in. A code owner decides (Q-7).",
+    "",
+  );
+  out.push("## The check", "");
+  out.push(
+    `${codeSpan(`${dir}/check.sh`)} looks for ${codeSpan(p.spec.pattern)} (\`grep -E\`${p.spec.ignoreCase ? ", ignoring case" : ""}) in ${codeSpan(p.spec.dir)}` +
+      `${p.spec.name === undefined ? "" : `, files named ${codeSpan(p.spec.name)}`}. It exits 1 on a hit and prints how many files it checked. ` +
+      `${codeSpan(`${dir}/test.sh`)} makes it fail on purpose on ${codeSpan("must-flag/")} and pass on ${codeSpan("must-not-flag/")}.`,
+    "",
+  );
+  out.push("**Wire it in before merging:** add to the repository's check command and CI:", "", "```sh", `sh ${dir}/test.sh && sh ${dir}/check.sh`, "```", "");
+  out.push("## Why", "");
+  out.push(
+    `People fixed ${p.category} findings in ${untrustedCell(p.pattern)} on ${p.prs.length} PR(s)${p.rule === undefined ? "" : `, citing ${untrustedCell(p.rule)}`}; most were marked mechanizable. ` +
+      `The reviewer's own saved script found them (${p.scripts.map((s) => `${untrustedCell(s.runId)} ${untrustedCell(s.scriptId)}`).join(", ")}), and a replay showed it reports every flagged line and none of the fixed versions.`,
+    "",
+  );
+  out.push("## Fixtures from history (L-5 step 2)", "");
+  const rows = [
+    ...p.results.mustFlag.map((r) => [threadLink(o.serverUrl, p.repo, r.prNumber), "must flag", untrustedCell(r.path), String(r.hits)]),
+    ...p.results.mustNotFlag.map((r) => [threadLink(o.serverUrl, p.repo, r.prNumber), r.hits === 0 ? "must not flag" : "fixed, still matches: left out", untrustedCell(r.path), String(r.hits)]),
+  ];
+  out.push(...markdownTable(["PR", "Case", "File", "Hits"], rows));
+  out.push("## On the default branch (L-5 step 4)", "");
+  const d = p.results.defaultBranch;
+  out.push(`Checked ${d.checked} file(s) at ${codeSpan(d.sha.slice(0, 12))}: ${d.hitCount} hit(s).${d.hitCount > 0 ? " Code nobody flagged: probable false positives, or code to fix before the check can gate (readiness work)." : ""}`, "");
+  for (const h of d.hits.slice(0, 20)) out.push(`- ${untrustedCell(`${h.path}:${h.line}`)}: ${untrustedCell(h.text.trim())}`);
+  if (d.hitCount > 20) out.push(`- and ${d.hitCount - 20} more`);
+  if (d.hits.length > 0) out.push("");
+  out.push("## `REVIEW.md`", "");
+  if (p.reviewMd.delete !== undefined) out.push(`This PR removes the line the check replaces (RP §3.1: when the check exists, the line goes): ${codeSpan(p.reviewMd.delete.line ?? "")}.`, "");
+  else out.push(`No line is removed: ${safeText(p.reviewMd.keep ?? "no cited line")}.`, "");
+  out.push("Close this PR to reject the check: a closed proposal is not proposed again (L-8).", "");
+  return { title: checkTitle(p), body: capMarkdown(out.join("\n"), MAX_ISSUE_BODY, "The check proposal file in the reports repository has everything.") };
 }

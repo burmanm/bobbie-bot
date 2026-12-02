@@ -274,7 +274,46 @@ store.
   `REVIEW.md` line
   ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check)).
 
+Built on R-5: the learn report already flags check candidates (a `fixed`
+cluster, mostly mechanizable, in a mostly-`fixed` group), and `learn
+propose` already opens PRs within L-8's guardrails. The steps below are
+what was missing.
+
+In order, each step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Saved scripts back from the store and their census ([A-6](02-architecture.md#a-6--run-record)): each script linked to the findings it produced (`scriptId`), classed by mechanical rules as a detector, a one-off search, other, or not replayable; `review-bot learn checks` reports the counts, overall and per check candidate | Fixture scripts give the expected classes; a script whose source was cut or redacted, or that failed, is never a detector; the report is inert (H-51) |
+| 2 | Fixtures from history ([L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check) step 2): for each check candidate, must-flag cases (the flagged lines at the reviewed head) and must-not-flag cases (the same file at a later reviewed head of the PR, after the fix), read from a local clone | A fixture git repository gives the flagged and fixed snippets; a finding with no later head is listed as having no must-not-flag case |
+| 3 | Do the scripts hold (R-6 item 1): each detector script of a candidate replayed without a model on the trees of its must-flag and must-not-flag cases | A grep detector that reports the flagged lines and not the fixed ones holds; one that also reports the fixed version, or misses the flagged one, does not; a one-off script is not replayed |
+| 4 | The check (L-5 steps 1, 3, 4): a held grep detector becomes a check script for the repository's CI with a test that makes it fail on purpose and prints how many files it checked; run in-process on the fixtures and over the default branch; stored as a check proposal | The generated check fails on the must-flag fixture and passes on the must-not-flag one; hits on the default branch are listed as probable false positives; a pattern outside the safe subset is refused |
+| 5 | Check PRs (L-5 step 5, L-8): the check, its fixtures and test added and the cited `REVIEW.md` line deleted, in one PR from `agent/review-learn/<id>`, within the learn PR budget and its no-duplicates rule | A fake GitHub: the PR adds the files and removes the line on the branch only; a check proposal already open, merged or closed is not proposed again; the propose job's permissions are unchanged |
+
+Steps 1 to 5 implemented 2026-12-01 (branch `claude/r6-checks`, on top of
+R-5's branch), tested with fakes, a local git history and pi's replay
+without a model. `review-bot learn checks` gives the census of saved
+scripts and each check candidate's scripts; `--repo-dir` adds fixtures
+from history, `--replay` replays the detector scripts on them, `--build`
+stores a check proposal; `learn propose` opens its PR. The choices are
+Q-58 to Q-63 and the "As built" notes in
+[04-learning-loop.md](04-learning-loop.md) (L-5). Not built: linter
+configuration, AST rules and Go programs as checks (Q-61); a check from a
+detector with several searches, or from a model (the `learner` drafting a
+check); editing CI from the PR (Q-63); replays and check building in the
+learn workflow (they run model-written scripts on PR content, so they run
+on a workstation, like `eval`); the merge commit as a must-not-flag head
+(Q-59); the eval corpus as a second scan (L-5 step 4 names it; there is
+no real corpus yet).
+
 Exit: at least one class of finding moved from model to CI.
+
+Status 2026-12-01: the exit is not met and cannot be checked offline. It
+needs reviews with codemode on (scripts saved), a cluster of fixed,
+mechanizable findings over 3 PRs, a detector that holds on their history,
+and a code owner merging the check PR with the check wired into CI. Until
+codemode runs on the pilot there are no saved scripts to count, so R-6's
+first question ("how many are detectors") has no answer yet either; the
+census reports it once there are.
 
 ## R-7 — Scale-out (each item eval-gated)
 
@@ -540,3 +579,9 @@ until the owner decides otherwise.
 | Q-55 | What keeps a learn proposal from coming back, and what is the review budget ([L-8](04-learning-loop.md#l-8--guardrails))? | **As built:** a hidden marker with the cluster's id in the PR body; any `agent/review-learn` PR or issue carrying it, open, merged or closed, whoever wrote it, stops the proposal for good (so a person can veto one with a labelled issue). A cluster whose findings change keeps its id. The budget is 2 open learn PRs of the bot per repository (`--max-open`, `REVIEW_BOT_LEARN_MAX_OPEN`); the rest wait for the next run |
 | Q-56 | Which proposals may become PRs? | **As built:** only drafted ones whose replay passed with a real model, against the same `REVIEW.md` the default branch has now; `inconclusive`, `fail` and scripted replays never. The validation runs on a workstation and its proposal file is committed to the reports repository, where the `propose` job reads it (Q-54) |
 | Q-57 | How is the learn App's `contents: write` kept to `agent/*` branches (C-5, L-8)? | **As built:** by the code only: it pushes nothing but `agent/review-learn/<id>` and updates `REVIEW.md` there from the blob it read. An installation token cannot be limited to branches, so an owner who wants it enforced adds a ruleset protecting the default branch from the App |
+| Q-58 | What makes a saved codemode script a detector rather than a one-off search (R-6)? | **As built:** read from its source and nested calls, never run: only `grep`, `find` and `ls` calls, every tool call with one object literal of literal arguments, and at least one `grep` with a literal pattern over a directory (a path with no file extension) or the whole tree. Reading a named file, grepping a named file, or building a pattern at run time makes it a one-off; a cut, redacted or failed script is not replayable. A script that loops over a literal list of patterns is a one-off by this rule |
+| Q-59 | What are a check candidate's must-not-flag fixtures, and when does a check hold on one (L-5 step 2)? | **As built:** the flagged file at the PR's newest later reviewed head; a finding fixed after the bot's last review has none. A check holds there when it reports no line whose text (whitespace collapsed) is one of the flagged lines, so other instances left in the same file do not count against it. Reading the merge commit from GitHub would cover more cases |
+| Q-60 | When does a saved detector script "hold" (R-6 item 1)? | **As built:** replayed without a model on every must-flag case's tree and its must-not-flag case's tree, it reports every flagged line, at least one must-not-flag case exists, and it reports no flagged line there. One miss, or one fixed version still reported, and it does not hold. One-off and unreplayable scripts are not replayed. Replays run on a workstation (`learn checks --replay`), not in CI |
+| Q-61 | What does a promoted check look like (L-5 step 1)? | **As built:** a POSIX shell script under `.review/checks/<id>/` (`find` and `grep -E`, exit 1 on a hit, prints the number of files checked, never scans `.review/`), with `must-flag/` and `must-not-flag/` copies of the history's files (a dot directory, so Go and most linters skip them) and `test.sh`. Built only from a detector with one search whose pattern is in the subset ripgrep, `grep -E` and JavaScript read alike (no backslash classes, no quantifier after a quantifier such as lazy `+?`), and whose path is a plain directory; anything else is refused, never rewritten. Enabling a linter rule, an AST rule (`ast-grep`, `semgrep`) or a Go program, which L-5 prefers, needs a model or per-language knowledge and is not built |
+| Q-62 | Which `REVIEW.md` line does a check replace (L-5 step 5)? | **As built:** the item the cluster's first cited rule names (`Focus on 1`), deleted only when that matches the default branch's `REVIEW.md` and deletes mechanically. A rule naming a whole section, another file, or nothing: no line is deleted and the PR says why |
+| Q-63 | Does a check PR also add the check to CI ("adding the check to CI and to the local check command", L-5 step 5)? | **As built:** no: the PR adds `.review/checks/<id>/` and removes the `REVIEW.md` line, and its description gives the command to add (`sh .review/checks/<id>/test.sh && sh .review/checks/<id>/check.sh`). Editing `.github/workflows/` needs the App's `workflows` permission and each repository's check command differs; the learn job's PRs never write `.github/`. Merging before wiring it in removes the line with no check in its place, which the PR warns about. Check PRs share the review budget and come after `REVIEW.md` proposals |

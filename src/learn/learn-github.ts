@@ -17,7 +17,7 @@
  * overwritten), the PR, its label. Nothing else is written; the default
  * branch is never.
  */
-import { LEARN_LABEL, learnIssueMarker, type LearnIssue, type ProposalStats } from "../core/index.ts";
+import { LEARN_LABEL, learnIssueMarker, unwritablePath, type LearnIssue, type ProposalStats } from "../core/index.ts";
 import { GitHubApiError, type GitHubClient } from "../platform/github-client.ts";
 
 /** At most this many pages (100 each) of labelled items are read. */
@@ -164,8 +164,12 @@ export interface LearnPrInput {
   /** `agent/review-learn/<id>`. */
   branch: string;
   base: { branch: string; commit: string };
-  /** The new `REVIEW.md` and the blob SHA of the one it replaces. */
-  reviewMd: { text: string; blobSha: string };
+  /**
+   * The files, one commit each: a new text, with the blob SHA of the file it
+   * replaces (absent for a new file), so a file changed in between is not
+   * overwritten.
+   */
+  files: ReadonlyArray<{ path: string; text: string; blobSha?: string }>;
   commitMessage: string;
   title: string;
   body: string;
@@ -180,6 +184,11 @@ export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPr
   checkRepo(repo);
   if (!/^agent\/review-learn\/[0-9a-f]{12}$/.test(i.branch)) throw new Error(`a learn PR's branch must be agent/review-learn/<id>: ${JSON.stringify(i.branch)}`);
   if (!/^[0-9a-f]{40}$/.test(i.base.commit)) throw new Error("the base commit must be a 40-hex SHA");
+  // Every path before anything is written: a path refused half-way would leave a branch with some commits.
+  for (const f of i.files) {
+    const why = unwritablePath(f.path);
+    if (why !== undefined) throw new Error(`${repo}: a learn PR does not write ${JSON.stringify(f.path)} (${why})`);
+  }
   try {
     await client.request("POST", `repos/${repo}/git/refs`, { body: { ref: `refs/heads/${i.branch}`, sha: i.base.commit } });
   } catch (e) {
@@ -188,11 +197,13 @@ export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPr
     const head = await client.request<BranchJson>("GET", `repos/${repo}/branches/${encodeURIComponent(i.branch)}`);
     if (head.data?.commit?.sha !== i.base.commit) throw new Error(`${repo}: branch ${i.branch} already exists with other commits and no learn PR; delete it to propose again`);
   }
-  await client.request("PUT", `repos/${repo}/contents/REVIEW.md`, {
-    body: { message: i.commitMessage, content: Buffer.from(i.reviewMd.text, "utf8").toString("base64"), sha: i.reviewMd.blobSha, branch: i.branch },
-    // The blob SHA makes a repeat fail rather than commit twice; nothing to probe.
-    idempotent: false,
-  });
+  for (const f of i.files) {
+    await client.request("PUT", `repos/${repo}/contents/${f.path.split("/").map(encodeURIComponent).join("/")}`, {
+      body: { message: i.commitMessage, content: Buffer.from(f.text, "utf8").toString("base64"), ...(f.blobSha === undefined ? {} : { sha: f.blobSha }), branch: i.branch },
+      // The blob SHA (or its absence for a new file) makes a repeat fail rather than commit twice; nothing to probe.
+      idempotent: false,
+    });
+  }
   const owner = repo.split("/")[0]!;
   const created = await client.request<PullJson>("POST", `repos/${repo}/pulls`, {
     body: { title: i.title, body: i.body, head: i.branch, base: i.base.branch, maintainer_can_modify: true },
@@ -206,4 +217,16 @@ export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPr
   if (!Number.isSafeInteger(number)) throw new Error(`${repo}: opening the learn PR returned no number`);
   await client.request("POST", `repos/${repo}/issues/${number}/labels`, { body: { labels: [LEARN_LABEL] }, idempotent: true });
   return { number: number! };
+}
+
+/** Whether a path exists at a commit. */
+export async function fileExists(client: GitHubClient, repo: string, path: string, commit: string): Promise<boolean> {
+  checkRepo(repo);
+  try {
+    await client.request("GET", `repos/${repo}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${commit}`);
+    return true;
+  } catch (e) {
+    if (e instanceof GitHubApiError && e.status === 404) return false;
+    throw e;
+  }
 }

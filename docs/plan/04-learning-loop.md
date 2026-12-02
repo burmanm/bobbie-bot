@@ -234,6 +234,63 @@ Whether any are usable as detectors is evaluated in
 A cluster is a **check candidate** when its findings are mostly marked
 mechanizable, it spans at least 3 PRs, and its outcomes are mostly `fixed`.
 
+As built (R-6 step 1, `src/core/script-census.ts`, `review-bot learn
+checks`): the saved scripts are read back from the store with their run
+records and classed by rules on their source and nested calls, never by
+running them: a *detector* calls only `grep`, `find` and `ls`, with
+literal arguments, and greps at least one directory (or the whole tree)
+for a literal pattern; a *one-off* reads or greps named files or builds
+its arguments at run time; *other* calls no tool; a script whose source
+was cut or redacted, or that did not end `ok`, is *not replayable*
+([Q-58](07-roadmap.md#open)). Each check candidate of the learn report
+lists the scripts whose published findings (by `scriptId`) are in it.
+
+As built (R-6 step 2, `src/core/check-fixtures.ts`, `learn checks
+--repo-dir`): a must-flag case is a counted finding's anchor at the head
+its run reviewed; its must-not-flag case is the same file at the PR's
+newest later reviewed head (the store keeps no merge commit, so a fix
+after the bot's last review has none). The trees come from a local clone
+through `git archive`, each commit extracted once and read as data. A
+check holds on a must-flag case when it reports a line in the anchor's
+range, and on a must-not-flag case when it reports no line whose text is
+one of the flagged lines ([Q-59](07-roadmap.md#open)).
+
+As built (R-6 step 3, `src/learn/hold.ts`, `learn checks --replay`): each
+distinct detector source behind a candidate is replayed with pi's replay
+(no model; `codemode` with only `grep`, `find` and `ls` over the tree,
+read-only) on the tree of every must-flag case and its must-not-flag case.
+Its hits are pi's `path:line: text` lines. It *holds* when it reports every
+flagged line, there is at least one must-not-flag case, and it reports none
+of the flagged lines there ([Q-60](07-roadmap.md#open)). The replay runs
+model-written code that read PR content, so it runs only in `learn checks`,
+in a process with no token and no model key, never in the learn workflow.
+
+As built (R-6 step 4, `src/core/check-gen.ts`, `src/learn/check-build.ts`,
+`learn checks --build`): steps 1, 3 and 4 for a detector that held and
+makes one search. The mechanism is the cheapest one the bot can build
+without a model: a POSIX shell script (`find` and `grep -E`) under
+`.review/checks/<id>/`, with `must-flag/` and `must-not-flag/` fixtures and
+a `test.sh` that makes it fail on purpose; the script prints how many
+files it checked and never scans `.review/` or a `.git` directory
+(binary files are counted, never a hit). Only a pattern in the subset
+where ripgrep, `grep -E` and JavaScript agree is accepted
+([Q-61](07-roadmap.md#open)). The check is run in-process on the fixtures
+(a flagged file it misses refuses the proposal; a fixed file it still
+flags is left out of `must-not-flag/`) and over the default branch of the
+clone, whose hits are listed as probable false positives. The line it
+replaces is the cited `REVIEW.md` item ([Q-62](07-roadmap.md#open)).
+Linter configuration and AST rules are not built.
+
+As built (R-6 step 5, `learn propose`): step 5. A ready check proposal
+becomes one PR from `agent/review-learn/<id>` adding the check, its test
+and fixtures and removing the cited line, under L-8's budget (shared with
+`REVIEW.md` proposals, which go first) and its marker rule. The PR does
+not change CI: an App that may edit workflows is a larger privilege than
+the learn job has, so the PR says which command to add, and a code owner
+wires it in before merging ([Q-63](07-roadmap.md#open)). No PR when
+`REVIEW.md` changed since the check was built (if it deletes a line) or
+the check's files already exist.
+
 The learn job then:
 
 1. **Chooses the cheapest adequate mechanism**: enable or configure an
