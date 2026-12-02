@@ -291,3 +291,25 @@ export function autoMergeLine(v: AutoMergeVerdict): string {
   const why = v.blockers.length > 0 ? v.blockers : v.rules.map((r) => `${r.id}: ${r.failed.join("; ")}`);
   return `not eligible: ${why.join("; ")}`;
 }
+
+/**
+ * The verdict as the check run states it, when the operator turns
+ * publishing on (R-10 step 4, Q-78): one line per fact, with the full head
+ * SHA, so review-process's state workflow can read it from the check of the
+ * PR's current head. A push makes a new head with a new check, which says
+ * nothing until its own review completes: eligibility is withdrawn by
+ * construction. The caller passes the text through `safeSummary` (H-51).
+ */
+export function autoMergeCheckText(v: AutoMergeVerdict): string {
+  const lines = ["Auto-merge (R-10):", `- head: ${v.headSha}`];
+  if (v.eligible) {
+    lines.push(`- verdict: eligible`, `- rule: ${v.rule!.id} (${v.rule!.level}, ${v.rule!.source})`, `- mode: ${v.rule!.mode}`);
+  } else {
+    lines.push("- verdict: not eligible");
+    const why = v.blockers.length > 0 ? v.blockers : v.rules.length === 0 ? ["no auto-merge rule"] : v.rules.map((r) => `rule ${r.id}: ${r.failed.join("; ")}`);
+    for (const w of why.slice(0, 5)) lines.push(`- because: ${w.length > 200 ? `${w.slice(0, 200)}…` : w}`);
+    if (why.length > 5) lines.push(`- and ${why.length - 5} more`);
+  }
+  lines.push(`- guards: ${v.guards.checked} checked, ${v.guards.matched.length === 0 ? "none matched" : `matched ${v.guards.matched.map((g) => g.id).join(", ")}`}`);
+  return lines.join("\n");
+}

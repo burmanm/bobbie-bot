@@ -18,6 +18,7 @@ import { snapshotLookup } from "./lookup.ts";
 import { type ConfigInputs } from "./config.ts";
 import { runReview, type ReviewRunResult } from "./run.ts";
 import type { RulesInput } from "./knowledge.ts";
+import { parseAgentSettings } from "./agent-settings.ts";
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "prs");
 const BASIC = join(FIXTURES, "basic");
@@ -54,6 +55,8 @@ interface RunOpts {
   inputs?: ConfigInputs;
   waiting?: WaitingInput;
   rules?: RulesInput;
+  /** The agent directory's settings.json text (F-7), for settings a test needs. */
+  settings?: string;
 }
 
 async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: DryRunPlatform; calls: string[]; logs: string[] }> {
@@ -70,6 +73,7 @@ async function run(o: RunOpts): Promise<{ result: ReviewRunResult; platform: Dry
     log: (l) => logs.push(l),
     ...(o.waiting === undefined ? {} : { waiting: o.waiting }),
     ...(o.rules === undefined ? {} : { rules: o.rules }),
+    ...(o.settings === undefined ? {} : { agent: { dir: mkdtempSync(join(work, "agent-")), settings: parseAgentSettings(o.settings) } }),
   });
   return { result, platform, calls: scripted.calls, logs };
 }
@@ -423,6 +427,24 @@ describe("auto-merge verdict (R-10 step 2): recorded on every run, published now
     assert.equal(v.rules[0]!.eligible, true, "the rule's own conditions hold");
     const plain = await run({ script: basicScript() });
     assert.equal(readRecord(plain.result).run.autoMerge, undefined);
+  });
+
+  test("R-10 step 4: with reviewBot.autoMerge.publish the check states the verdict for its head, inert; never the review; off by default", async () => {
+    const on = await run({ dir: withRules({ comments: [] }), script: quiet(), waiting: PASSED, settings: '{"reviewBot":{"autoMerge":{"publish":true}}}' });
+    assert.equal(on.result.conclusion, "success", on.result.checkSummary);
+    const check = on.platform.output.check_run!.output!;
+    assert.match(check.summary, /Auto-merge \(R-10\):\n- head: 89abcdef0123456789abcdef0123456789abcdef\n- verdict: eligible\n- rule: everything \(repository, \.review\/automerge\.yaml\)\n- mode: shadow\n- guards: 0 checked, none matched$/);
+    assert.equal(readRecord(on.result).run.result.summary, on.result.checkSummary, "the record keeps what was written");
+    assert.doesNotMatch(on.platform.output.review!.body, /Auto-merge/);
+    // Not eligible: the reasons, from PR paths too, inert (H-51).
+    const off = await run({ dir: withRules(), script: basicScript(), settings: '{"reviewBot":{"autoMerge":{"publish":true}}}' });
+    assert.match(off.platform.output.check_run!.output!.summary, /- verdict: not eligible\n- because: /);
+    assertInert(off.platform.output.check_run!.output!.summary.replace(/^[\s\S]*Auto-merge/, ""));
+    // The repository's YAML cannot turn publishing on: it is the operator's.
+    const dir = withRules({ comments: [] });
+    writeFileSync(join(dir, "base", ".review", "review-bot.yaml"), "autoMerge:\n  publish: true\n");
+    const yaml = await run({ dir, script: quiet(), waiting: PASSED });
+    assert.doesNotMatch(yaml.platform.output.check_run?.output?.summary ?? "", /Auto-merge/);
   });
 
   test("a skipped run records a verdict too: not eligible", async () => {

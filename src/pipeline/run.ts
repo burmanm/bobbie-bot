@@ -32,6 +32,7 @@ import {
   indexDiff,
   clampToDiff,
   isLive,
+  autoMergeCheckText,
   autoMergeLine,
   type AutoMergeVerdict,
   evaluateAutoMerge,
@@ -385,7 +386,13 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
             openThreads: humanOpenThreads + botOpenThreads,
           },
         });
-        log(`R-10 auto-merge (shadow) ${short(pr.headSha)}: ${autoMergeLine(autoMerge)}`);
+        const publish = settings.reviewBot.autoMerge?.publish === true;
+        log(`R-10 auto-merge (${publish ? "published in the check" : "shadow"}) ${short(pr.headSha)}: ${autoMergeLine(autoMerge)}`);
+        // R-10 step 4 (Q-78): only when the operator turns it on; the review-process state workflow acts on it.
+        if (publish) {
+          summary = `${summary}\n\n${autoMergeCheckText(autoMerge)}`;
+          checkSummary = summary;
+        }
       } catch (e) {
         log(`R-10 auto-merge verdict failed: ${errorMessage(e)}`);
       }

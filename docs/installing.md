@@ -989,6 +989,24 @@ rules:
 - Outside contributors (GitHub's `author_association` other than owner,
   member or collaborator) are eligible only under a rule with
   `outsideContributors: true`.
+- **Publishing (off by default).** With `"reviewBot": {"autoMerge":
+  {"publish": true}}` in the agent directory's `settings.json`, the
+  `ai-review/<name>` check's summary ends with the verdict:
+
+  ```text
+  Auto-merge (R-10):
+  - head: <40-hex SHA>
+  - verdict: eligible
+  - rule: docs (repository, .review/automerge.yaml)
+  - mode: shadow
+  - guards: 2 checked, none matched
+  ```
+
+  Only the operator can turn it on; the base branch's YAML cannot. The
+  bot still approves and merges nothing: review-process's state workflow
+  would act on `verdict: eligible` with `mode: act` on the current head's
+  check. A push makes a new head whose check says nothing until its review
+  completes, so eligibility is withdrawn until then.
 
 ## Knowledge from another repository (prototype)
 

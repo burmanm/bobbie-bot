@@ -566,8 +566,40 @@ merged is read again for 14 days after it ended. The Loop A report has
 per rule the ended PRs it would have merged, clean or not, and the open
 ones (Q-77).
 
+As built (step 4, the bot's side only): with `reviewBot.autoMerge.publish`
+in `settings.json` (off by default; the base branch's YAML cannot set it)
+the check's summary states the verdict for its head SHA, the rule and
+mode, and the guards checked (Q-78). Review-process's side, the state
+workflow approving and merging through GitHub auto-merge, is not built
+(it lives in review-process, Q-23), so step 4's "done when" is not met.
+
+Steps 1 to 3 implemented 2026-12-02 (branch `claude/r10-automerge`, on R-9
+merged with master), and step 4's bot side; tested with fakes, fixture
+timelines and pi's scripted provider only. The choices are Q-72 to Q-78,
+H-86, and the "As built" notes in [02-architecture.md](02-architecture.md)
+(A-5, A-6), [10-metrics.md](10-metrics.md) (O-1) and
+[09-process-integration.md](09-process-integration.md) (I-5). Not built:
+review-process acting on a verdict (the approving identity, GitHub
+auto-merge, a state for merging without a person, Q-23); the console
+listing every decision (R-8); a rule switched to acting after its shadow
+numbers are reviewed (Q-24: a merged change setting `mode: act` is the
+mechanism, but no threshold is enforced); label and size conditions in
+guards (they are rule conditions); hand-written reverts and missed
+findings in the shadow outcomes (Q-77); verdicts in the gate's own records
+(Q-76).
+
 Exit: one rule acts on the pilot after a shadow period in which no PR it
 would have merged was later changed at a person's request or reverted.
+
+Status 2026-12-02: the exit is not met and cannot be checked offline. It
+needs rules in `automerge.yaml` on the pilot with the CI wait on (a
+verdict needs required CI to have passed, Q-73), a shadow period whose
+report shows no PR a rule would have merged being changed at a person's
+request or reverted, a merged change switching the rule to `mode: act`,
+publishing turned on, and review-process's state workflow approving and
+merging on the verdict. Offline, a rule's verdict is computed and
+recorded on every run, nothing is published by default, and the shadow
+outcomes reach the per-PR record and the report.
 
 ## Deferred on purpose
 
@@ -682,3 +714,4 @@ until the owner decides otherwise.
 | Q-75 | Which files make a PR never eligible (R-10)? | **As built:** `.github/**` (workflows, actions, `CODEOWNERS` there), `.review/**` (bot settings, guards, rules, vendored guidelines), `.pi/**`, any `REVIEW.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CODEOWNERS`, the agent directory's path when the review is told it, the operator's extra globs, and on the rules repository `org/` and `repos/`. Matched against new and old names |
 | Q-76 | When is a verdict recorded (R-10 step 2 "on every run")? | **As built:** on every run of the review job, skips and failures included, when at least one `automerge.yaml` was read (a repository with no rules gets no verdict field). It is computed when the check is completed, so it sees the final conclusion, the findings as published and the rechecks. The gate's own records (not authorized, CI failed, superseded) have no verdict: the gate loads no rules, and those PRs are not eligible anyway |
 | Q-77 | What counts as "what followed" a would-have-merged verdict (R-10 step 3), and for how long is it watched? | **As built:** after the first eligible verdict of the PR (its run's end): reviews requesting changes by people other than the author, review threads people opened (bots' are not counted), new heads pushed, and a revert, which is a merged PR of the same repository whose title starts `Revert "` and whose body starts `Reverts <owner/name>#<n>` (GitHub's revert button; a hand-written revert is missed). Clean means no change request, no person's thread and no revert; pushes alone do not make it unclean, since the author may push for any reason. The harvest reads such a PR again for 14 days after it ended; a later revert is missed. "Missed findings" (O-1) are not compared to the verdict time |
+| Q-78 | How is the verdict published (R-10 step 4, "a check run, or the output of the existing check")? | **As built:** in the existing `ai-review/<name>` check's summary, a block of `- key: value` lines ending it, only when the operator sets `reviewBot.autoMerge.publish` (off by default). Not a second check run: one check per head already exists, its identity is the one review-process trusts, and a new head's check supersedes it. Every verdict is published once on, shadow ones and not eligible ones included, so the state workflow must check `mode: act` itself. The summary passes through the inert-Markdown filter like the rest; reasons are capped at five |
