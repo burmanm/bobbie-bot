@@ -17,7 +17,7 @@
  * overwritten), the PR, its label. Nothing else is written; the default
  * branch is never.
  */
-import { LEARN_LABEL, learnIssueMarker, type LearnIssue, type ProposalStats } from "../core/index.ts";
+import { LEARN_LABEL, learnIssueMarker, unwritablePath, type LearnIssue, type ProposalStats } from "../core/index.ts";
 import { GitHubApiError, type GitHubClient } from "../platform/github-client.ts";
 
 /** At most this many pages (100 each) of labelled items are read. */
@@ -184,6 +184,11 @@ export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPr
   checkRepo(repo);
   if (!/^agent\/review-learn\/[0-9a-f]{12}$/.test(i.branch)) throw new Error(`a learn PR's branch must be agent/review-learn/<id>: ${JSON.stringify(i.branch)}`);
   if (!/^[0-9a-f]{40}$/.test(i.base.commit)) throw new Error("the base commit must be a 40-hex SHA");
+  // Every path before anything is written: a path refused half-way would leave a branch with some commits.
+  for (const f of i.files) {
+    const why = unwritablePath(f.path);
+    if (why !== undefined) throw new Error(`${repo}: a learn PR does not write ${JSON.stringify(f.path)} (${why})`);
+  }
   try {
     await client.request("POST", `repos/${repo}/git/refs`, { body: { ref: `refs/heads/${i.branch}`, sha: i.base.commit } });
   } catch (e) {
@@ -193,9 +198,6 @@ export async function openLearnPr(client: GitHubClient, repo: string, i: LearnPr
     if (head.data?.commit?.sha !== i.base.commit) throw new Error(`${repo}: branch ${i.branch} already exists with other commits and no learn PR; delete it to propose again`);
   }
   for (const f of i.files) {
-    if (!/^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(f.path) || f.path.split("/").some((x) => x === "." || x === "..") || f.path.startsWith(".github/")) {
-      throw new Error(`${repo}: a learn PR does not write ${JSON.stringify(f.path)}`);
-    }
     await client.request("PUT", `repos/${repo}/contents/${f.path.split("/").map(encodeURIComponent).join("/")}`, {
       body: { message: i.commitMessage, content: Buffer.from(f.text, "utf8").toString("base64"), ...(f.blobSha === undefined ? {} : { sha: f.blobSha }), branch: i.branch },
       // The blob SHA (or its absence for a new file) makes a repeat fail rather than commit twice; nothing to probe.

@@ -48,14 +48,14 @@ export interface CheckRepo {
  * finds nothing there; with `fixedStillMatches` the "fix" only adds a
  * comment and the flagged line is still in the file.
  */
-export function makeCheckRepo(dir: string, o: { fixedStillMatches?: boolean } = {}): CheckRepo {
+export function makeCheckRepo(dir: string, o: { fixedStillMatches?: boolean; dirOf?: (pkg: string) => string } = {}): CheckRepo {
   const repo = join(dir, "repo");
   mkdirSync(repo, { recursive: true });
   git(repo, "init", "-q", "-b", "main");
   commit(repo, { "README.md": "# widget\n", "REVIEW.md": REVIEW_MD }, "init");
   const heads: CheckRepo["heads"] = [];
   for (const [n, pkg] of [[1, "a"], [2, "b"], [3, "c"]] as const) {
-    const path = `pkg/${pkg}/${pkg}.go`;
+    const path = `pkg/${o.dirOf?.(pkg) ?? pkg}/${pkg}.go`;
     const f = commit(repo, { [path]: flagged(pkg) }, `PR ${n}: add Put`);
     const x = commit(repo, { [path]: o.fixedStillMatches ? `// reviewed\n${flagged(pkg)}` : fixed(pkg).replace("\ts.items[key] = v", "\ts.store(key, v)") }, `PR ${n}: fix Put`);
     heads.push({ pr: n, path, flagged: f, fixed: x });

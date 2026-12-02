@@ -108,9 +108,9 @@ test("a whole-tree check skips .git (and any nested .git) and binary files, in s
   assert.match(r.stderr, /checked 2 file\(s\)/);
 });
 
-async function build(o: { source?: string } = {}) {
+async function build(o: { source?: string; dirOf?: (pkg: string) => string } = {}) {
   const dir = join(work, `t${n++}`);
-  const repo = makeCheckRepo(dir);
+  const repo = makeCheckRepo(dir, o.dirOf === undefined ? {} : { dirOf: o.dirOf });
   const store = new DirectoryStore(join(dir, "store"), "main");
   await fillCheckStore(store, repo, o.source === undefined ? {} : { source: o.source });
   const out: string[] = [];
@@ -182,4 +182,13 @@ test("refused: a detector with a pattern outside the safe subset; nothing is bui
   const misses = await build({ source: `return await tools.grep({ pattern: "nothing like this", path: "pkg" });` });
   assert.deepEqual(misses.checks, []);
   assert.deepEqual(misses.report.repos[0]!.candidates[0]!.checks, []);
+});
+
+test("refused: a fixture whose path a learn PR could not write, with the reason", async () => {
+  // (A path with a space never gets here: pi's grep hit on it is not read as one, so the detector does not hold.)
+  const bracketed = await build({ dirOf: (pkg) => (pkg === "b" ? "[id]" : pkg) });
+  assert.equal(bracketed.report.repos[0]!.candidates[0]!.holds![0]!.holds, true, bracketed.report.repos[0]!.candidates[0]!.holds![0]!.reason);
+  assert.equal(bracketed.checks[0]!.status, "refused");
+  assert.match(bracketed.checks[0]!.detail!, /fixture path "pkg\/\[id\]\/b\.go" cannot be written by a learn PR: only letters/);
+  assert.deepEqual(bracketed.checks[0]!.files, []);
 });
