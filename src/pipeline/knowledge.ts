@@ -47,6 +47,8 @@ export interface Knowledge {
   guidelines: KnowledgeFile[];
   /** `.review/review-bot.yaml` text, when present. */
   botConfig?: KnowledgeFile;
+  /** `.review/guards.yaml`, the repository's own guards (R-9, R-10), when present. */
+  guards?: KnowledgeFile;
   /** Per-area `REVIEW.md` files, path order (A-5). Filled by `loadAreaReviews`. */
   areas: KnowledgeFile[];
   /** The tree the root `REVIEW.md` came from; area files come from the same one. */
@@ -130,6 +132,8 @@ function fromTree(root: string, source: "base" | "override"): Knowledge {
   }
   const yaml = read(".review/review-bot.yaml");
   if (yaml !== undefined) k.botConfig = file(".review/review-bot.yaml", source, yaml, origin(".review/review-bot.yaml"));
+  const guards = read(".review/guards.yaml");
+  if (guards !== undefined) k.guards = file(".review/guards.yaml", source, guards, origin(".review/guards.yaml"));
   return k;
 }
 
@@ -138,8 +142,9 @@ export function loadKnowledge(baseTree: string, override: KnowledgeOverride = {}
   if (override.dir === undefined && (override.guidelines ?? []).length === 0) return base;
 
   const k: Knowledge = override.dir === undefined ? base : fromTree(override.dir, "override");
-  // Bot settings stay the base branch's unless the override directory has its own.
+  // Bot settings and guards stay the base branch's unless the override directory has its own.
   if (k.botConfig === undefined && base.botConfig !== undefined) k.botConfig = base.botConfig;
+  if (k.guards === undefined && base.guards !== undefined) k.guards = base.guards;
   for (const g of override.guidelines ?? []) {
     const abs = resolve(g);
     const st = statSync(abs);
@@ -239,7 +244,7 @@ export function loadAreaReviews(k: Knowledge, paths: readonly string[]): Knowled
 /** The files the run loaded, for the run record (A-6). */
 export function knowledgeFileList(k: Knowledge): string[] {
   const rules = k.rules === undefined ? [] : [...k.rules.reviews, ...k.rules.guidelines, ...k.rules.guards];
-  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig].filter((f): f is KnowledgeFile => f !== undefined);
+  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig, k.guards].filter((f): f is KnowledgeFile => f !== undefined);
   return all.map((f) =>
     f.source === "base" ? `base:${f.path}` : f.source === "rules" ? `${f.path}#sha256=${f.sha256.slice(0, 12)}` : `override:${f.origin}#sha256=${f.sha256.slice(0, 12)}`,
   );

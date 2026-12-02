@@ -35,3 +35,4 @@ export * from "./history.ts";
 export * from "./review-areas.ts";
 export * from "./scope.ts";
 export * from "./rules.ts";
+export * from "./guards.ts";

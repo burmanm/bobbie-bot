@@ -495,6 +495,12 @@ In order, each step one change that passes typecheck and tests:
 | # | Step | Done when |
 |---|---|---|
 | 1 | Rule and guard schema; evaluator as pure code in `core` | Fixtures for each condition and each guard; a guard at any level blocks; a PR touching a never-eligible file is never eligible |
+
+Guards already exist (R-9 step 2): `guards.yaml` at the organization, central
+per-repository and repository levels, the schema and the merge in
+`src/core/guards.ts` (`mergeGuards`, `matchGuards`), and the review records
+which guards match a PR in `02-deterministic.json`. Step 1 adds the rules
+and the evaluator that uses them.
 | 2 | Verdict in the run record, shadow only | Recorded on every run, published nowhere; changes nothing on the PR |
 | 3 | Shadow outcomes in the harvest, per-PR record and report | Each "would have merged" PR on a fixture timeline is matched with what followed: change requests, people's findings, revert |
 | 4 | Verdict published on the PR; review-process acts on it | A rule switched to acting causes a merge through the state workflow; a push before the merge withdraws it |
@@ -604,3 +610,4 @@ until the owner decides otherwise.
 | Q-64 | What does a rules repository hold, and how is it laid out (R-9)? | **As built:** `org/` and `repos/<name>/` (the reviewed repository's name without the owner, one rules repository per organization); in each, only `REVIEW.md`, `<name>-guidelines.md` and `guards.yaml`, nothing in subdirectories. No central `AGENTS.md` (it describes one codebase) and no central bot settings: the operator's agent directory, which can already come from an organization repository (`agent-dir-repo`), holds those. Per-area central files (`repos/<name>/pkg/REVIEW.md`) are not read |
 | Q-65 | How do central `REVIEW.md` files combine with the repository's own in what is parsed mechanically (R-9)? | **As built:** like area files ([A-5](02-architecture.md#a-5--knowledge-sources)): every level's "Skip these paths" applies, so a repository cannot un-skip what the organization skips, and a nit is posted only while every cap still has room, so the strictest cap holds. "The repository wins on conflict" holds for the text the reviewer reads, which comes in order with that instruction. The alternative, the repository's own cap and skip list replacing the central ones, would let a repository raise the organization's cap |
 | Q-66 | Does a central `REVIEW.md` onboard a repository that has none of its own (A-5 "No `REVIEW.md` → no review")? | **As built:** `repos/<name>/REVIEW.md` does: it is that repository's file, kept centrally. `org/REVIEW.md` alone does not, or every repository the workflow is installed in would be reviewed before its owners wrote anything (RP Phase 2 and 3) |
+| Q-67 | What is a guard, and what happens to a guard file that cannot be read (R-9 for R-10)? | **As built:** `guards.yaml` holds `guards:`, a list of `{id, reason, paths, authors, repos}`; a guard matches when every condition it sets matches (a list matches on any entry; `paths` in `REVIEW.md`'s glob dialect over every changed path, new and old names; `repos` by name or `owner/name`), and a guard with no condition matches every PR. There is no key to disable, lift or narrow one, and an unknown key makes the file invalid. A file that is not YAML or not this schema holds as one guard on every PR until it is fixed (fail closed), so a typo in a guard file stops auto-merge rather than lifting the guard. Labels, sizes and other conditions belong to R-10's rules |

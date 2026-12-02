@@ -343,6 +343,31 @@ describe("central rules (R-9)", () => {
     assert.equal(readRecord(orgOnly.result).run.result.skipKind, "not-onboarded");
   });
 
+  test("guards of every level are merged, matched and recorded; the review acts on none (R-10 will); the repository's file is the base branch's", async () => {
+    const fixture = copyFixture("basic");
+    mkdirSync(join(fixture, "base", ".review"), { recursive: true });
+    mkdirSync(join(fixture, "head", ".review"), { recursive: true });
+    writeFileSync(join(fixture, "base", ".review", "guards.yaml"), "guards: [{id: x, enabled: false}]\n");
+    writeFileSync(join(fixture, "head", ".review", "guards.yaml"), "guards: []\n");
+    const dir = rulesDir({ org: "# Org\n" });
+    writeFileSync(join(dir, "org", "guards.yaml"), "guards:\n  - id: store\n    reason: The store needs a person.\n    paths: ['pkg/store/**']\n  - id: nobody\n    authors: ['nobody']\n");
+    const { result } = await run({ dir: fixture, script: basicScript(), rules: { dir } });
+    assert.equal(result.conclusion, "success", result.checkSummary);
+    const record = readRecord(result);
+    assert.ok(record.run.knowledgeFiles.includes("base:.review/guards.yaml"));
+    assert.ok(record.run.knowledgeFiles.some((f) => f.startsWith("rules:org/guards.yaml#sha256=")));
+    const det = JSON.parse(readFileSync(join(result.runDir!, "02-deterministic.json"), "utf8")) as {
+      guards: { count: number; errors: Array<{ source: string }>; matching: Array<{ id: string; level: string; why: string[] }> };
+    };
+    assert.equal(det.guards.count, 3);
+    assert.deepEqual(det.guards.errors.map((e) => e.source), [".review/guards.yaml"], "the base branch's file, not the PR's valid one (D-7)");
+    assert.deepEqual(
+      det.guards.matching.map((m) => `${m.level}:${m.id}`),
+      ["org:store", "repository:unreadable-guard-file"],
+    );
+    assert.equal(record.run.result.checkConclusion, "success");
+  });
+
   test("on a PR to the rules repository itself, org/ and repos/ are knowledge the PR edits (C-3)", async () => {
     const fixture = copyFixture("basic");
     const pr = JSON.parse(readFileSync(join(fixture, "pr.json"), "utf8")) as { repo: string };

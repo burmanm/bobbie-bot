@@ -33,6 +33,7 @@ import {
   clampToDiff,
   isLive,
   isRulesTreePath,
+  matchGuards,
   type NeedsHumanNote,
   parseDiff,
   parseReviewMd,
@@ -85,6 +86,7 @@ import {
 import { buildContext } from "./context.ts";
 import { HISTORY_TOOL_NAMES, historyTools } from "./history-tools.ts";
 import { type Chunk, chunkByDirectory, deterministicPass, type DeterministicResult } from "./deterministic.ts";
+import { loadGuards } from "./guards.ts";
 import {
   isKnowledgePath,
   isOnboarded,
@@ -639,6 +641,14 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined && (isKnowledgePath(p) || (isRulesRepo && isRulesTreePath(p)))),
       ),
     ].sort();
+    // R-9 for R-10: guards of every level, merged so that each holds; recorded, acted on by nothing yet.
+    const guardSet = loadGuards(knowledge);
+    const guardMatches = matchGuards(guardSet, {
+      repo: pr.repo,
+      author: pr.author.login,
+      paths: [...new Set(fullFiles.flatMap((f) => [f.newPath, f.oldPath]).filter((p): p is string => p !== undefined))],
+    });
+    if (guardSet.guards.length > 0) log(`S-2 guards ${guardSet.guards.length}, matching ${guardMatches.length}${guardSet.errors.length > 0 ? `, unreadable files ${guardSet.errors.map((e) => e.source).join(", ")}` : ""}`);
     const chunks: Chunk[] = det.patches.length === 0 ? [] : chunkByDirectory(det.patches, config.limits.chunkPatchLines);
     stage("02-deterministic.json", {
       scope,
@@ -656,6 +666,11 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
       excluded: det.excluded,
       softSkips: det.softSkips,
       knowledgeEditedByPr,
+      guards: {
+        count: guardSet.guards.length,
+        errors: guardSet.errors,
+        matching: guardMatches.map((m) => ({ id: m.guard.id, level: m.guard.level, source: m.guard.source, why: m.why })),
+      },
       chunks: chunks.map((c) => ({ name: c.name, dirs: c.dirs, files: c.files.map((f) => f.path), lines: c.lines })),
     });
     log(`S-2 deterministic ok files=${det.all.length} reviewed=${det.included.length} excluded=${det.excluded.length} chunks=${chunks.length}`);
