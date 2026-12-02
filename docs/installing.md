@@ -574,6 +574,31 @@ node src/cli/main.ts console --store ~/review-store --out ~/review-console
 - It shows no more than the store holds, so share it only with those who
   may read the reports repository (C-7). The reports repository's
   workflow builds it as an artifact ([below](#the-console-workflow)).
+- Rules cannot be edited from it: change them by a PR to the rules
+  repository (R-9).
+
+### The console workflow
+
+`workflows/review-bot-console.yml` goes into the reports repository, as
+`.github/workflows/review-bot-console.yml`. After each run of the
+reports repository's harvest workflow (`review-bot-harvest`), and by
+hand, it builds the console from `review-bot/` and keeps it as the
+`review-bot-console-<name>` artifact for 14 days: download it and open
+`index.html`.
+
+- The build job has `contents: read` on the reports repository and no
+  secret; its container has no token and no network.
+- **GitHub Pages is off by default** (C-7). Set `REVIEW_BOT_CONSOLE_PAGES`
+  to publish the same pages:
+  - `public`: only while the reports repository is public; its store is
+    public already.
+  - `private`: only while it is private, and only when its Pages site is
+    private too (GitHub Enterprise Cloud's access-controlled Pages). On
+    other plans a private repository's Pages site is public: do not set
+    it there.
+  - Then enable Pages for the repository with "GitHub Actions" as the
+    source. The Pages job has only `pages: write` and `id-token: write`.
+- `REVIEW_BOT_CONSOLE=off` stops it.
 
 ### The learn report
 

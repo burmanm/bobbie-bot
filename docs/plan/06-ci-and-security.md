@@ -276,6 +276,11 @@ OpenRouter-specific.
 - Records from private organizations stay within that organization
   ([A-7](02-architecture.md#a-7--store)).
 - A secret detected in a diff is reported without echoing its value.
+- As built (R-8 step 4): the review console is built in the reports
+  repository and kept as an artifact, readable by those who can read that
+  repository. GitHub Pages is published only on the owner's opt-in, and
+  only as public from a public repository, or from a private one whose
+  Pages site the owner says is private (Q-81).
 
 ## C-8 — Observability
 

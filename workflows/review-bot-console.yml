@@ -1,0 +1,94 @@
+# review-bot console from the reports repository (R-8, A-7, C-7, H-51).
+#
+# Goes into the reports repository itself as
+# .github/workflows/review-bot-console.yml. After each harvest and by hand,
+# builds the review console (static pages, read-only) from this
+# repository's store and keeps it as the review-bot-console artifact. No
+# model, no token beyond reading this repository, nothing posted.
+#
+#   build   contents: read on this repository, no secret; the container
+#           has no token and no network, mounts the store read-only and
+#           writes only the output directory.
+#   pages   only when the owner opts in: publishes the same pages as GitHub
+#           Pages, with pages: write and id-token: write only.
+#
+# C-7: the console shows what the store holds, so it must reach no one who
+# cannot read this repository. By default nothing is published: download
+# the artifact. REVIEW_BOT_CONSOLE_PAGES=public publishes it only while
+# this repository is public; =private publishes it only while this
+# repository is private, and is the owner's statement that the Pages site
+# is private too (GitHub Enterprise Cloud's access-controlled Pages): on
+# other plans a private repository's Pages site is public.
+#
+# Configuration, in the reports repository:
+#   REVIEW_BOT_CONSOLE         "off" stops the job
+#   REVIEW_BOT_CONSOLE_PAGES   "public" or "private" (above); unset: no Pages
+#   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE   as in review-bot.yml
+name: review-bot-console
+
+on:
+  workflow_run:
+    workflows: [review-bot-harvest]
+    types: [completed]
+  workflow_dispatch:
+
+permissions: {}
+
+# The newest build wins; an older one in flight has nothing to add.
+concurrency:
+  group: review-bot-console-${{ vars.REVIEW_BOT_NAME || 'main' }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: vars.REVIEW_BOT_CONSOLE != 'off'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read # this repository: the store
+    steps:
+      - name: Check out this repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: reports
+          persist-credentials: false
+      - name: Build the console (R-8)
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: console
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          store-dir: reports/review-bot
+          out-dir: console-out
+          image: ${{ vars.REVIEW_BOT_IMAGE }}
+      - name: Keep the console as an artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-bot-console-${{ vars.REVIEW_BOT_NAME || 'main' }}
+          path: console-out
+          if-no-files-found: error
+          retention-days: 14
+      - name: Hand the pages to the Pages job (opt-in, C-7)
+        if: >-
+          (vars.REVIEW_BOT_CONSOLE_PAGES == 'public' && github.event.repository.private == false)
+          || (vars.REVIEW_BOT_CONSOLE_PAGES == 'private' && github.event.repository.private == true)
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: console-out
+
+  pages:
+    needs: build
+    if: >-
+      (vars.REVIEW_BOT_CONSOLE_PAGES == 'public' && github.event.repository.private == false)
+      || (vars.REVIEW_BOT_CONSOLE_PAGES == 'private' && github.event.repository.private == true)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write # deploy the console as GitHub Pages
+      id-token: write # deploy-pages proves the workflow's identity
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Publish the console as GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5

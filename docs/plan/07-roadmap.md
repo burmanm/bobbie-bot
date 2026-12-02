@@ -387,8 +387,29 @@ In order, each step one change that passes typecheck and tests:
 | 3 | `review-bot console --store --out` writes the pages and the data | On a fixture store, every harvested repository and PR has its page; two builds are identical; the command reads no token and no network |
 | 4 | The reports repository's workflow builds the console from its store and keeps it as an artifact; publishing it as GitHub Pages only when the owner opts in, and never a private repository's as a public site (C-7) | The build job has `contents: read` only and no secret; the Pages job runs only on opt-in, with `pages: write` and `id-token: write` only, and not for a private repository unless the owner says its Pages site is private |
 
+Steps 1 to 4 implemented 2026-12-02 (branch `claude/r8-console`, on R-10
+merged with master), tested with a fixture store and fakes only.
+`src/core/console.ts` builds the data, `src/core/console-html.ts` the
+pages, `review-bot console --store --out` writes them, and
+`workflows/review-bot-console.yml`, for the reports repository, builds
+them after each harvest as an artifact and publishes GitHub Pages only
+on opt-in. The choices are Q-79 to Q-82 and H-87. Not built: editing
+rules from the console (Q-82); sorting, filtering and search, which need
+a script (Q-80); links to GitHub (Q-80); finer access control than the
+reports repository's, which needs a served application (Q-25); hosts
+other than GitHub Pages; the console reading the rules repository itself
+(it shows the verdicts' rules and guards as the run records name them).
+
 Exit: every number in the R-3 report, and each PR's timeline, can be
 browsed for every harvested repository, rebuilt from the store alone.
+
+Status 2026-12-02: the exit is met offline. On a fixture store with two
+organizations, every number of `review-bot report --format json` is on
+its repository's page, every PR the store has (also one with only a gate
+record) has a page with its timeline, and two builds are byte for byte
+the same (`src/cli/console.test.ts`). Not exercised: the workflow on
+GitHub, a real store, and GitHub Pages; the size of a console for a
+large store is untested.
 
 ## R-9 — Central rules
 
@@ -674,7 +695,7 @@ until the owner decides otherwise.
 | Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends |
 | Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
 | Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
-| Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
+| Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it. **As built (R-8):** static pages, an artifact by default and GitHub Pages on opt-in (Q-81); no editing (Q-82) |
 | Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
 | Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? | Default until answered: recorded as an estimate in its own unit, never added to dollar totals as billed |
 | Q-28 | How close must a finding be to count? The eval's hit and production's missed finding use different rules | **As built:** an eval hit needs line overlap with the expected issue, no tolerance ([E-3](05-evaluation.md#e-3--metrics)); a human thread is not "missed" when a bot finding is on the same file within 3 lines, compared at the comment's original lines ([O-1](10-metrics.md#o-1--what-is-measured)) |
@@ -730,3 +751,5 @@ until the owner decides otherwise.
 | Q-78 | How is the verdict published (R-10 step 4, "a check run, or the output of the existing check")? | **As built:** in the existing `ai-review/<name>` check's summary, a block of `- key: value` lines ending it, only when the operator sets `reviewBot.autoMerge.publish` (off by default). Not a second check run: one check per head already exists, its identity is the one review-process trusts, and a new head's check supersedes it. Every verdict is published once on, shadow ones and not eligible ones included, so the state workflow must check `mode: act` itself. The summary passes through the inert-Markdown filter like the rest; reasons are capped at five |
 | Q-79 | What does the console show beyond the Loop A report (R-8)? | **As built:** per repository, the report's JSON as it is; per PR, its metrics record, outcome counts, every run (gate records included) with cost, conclusion, findings published by tag, models and auto-merge verdict, every finding with its status (dropped ones too, with the reason) and outcome, and a timeline built from those records: ready, runs, first bot review, verdicts, "a rule would have merged it", decided outcomes, hand-over to people, merge or close. No login, no comment text beyond the one-line reasons the outcome records already hold (O-4). A PR with run records but no metrics record yet is shown with state `unknown`. All PRs are shown whatever `--since` says; `--since` limits only the report's weeks |
 | Q-80 | What may the console's pages do (R-8, H-51)? | **As built:** plain HTML with inline style only: no script (so no sorting, filtering or search), no image, no form, and a Content-Security-Policy that forbids everything else. Every string is escaped; the only links are between the console's own pages, built from the checked repository name and PR number. There is no link to GitHub at all, not even to a PR or thread built from checked parts as the learn report has: a reader copies `owner/name` and the PR number. Every number of the report is also listed raw under "All numbers" (`data-field` = its JSON path), so none is lost to formatting |
+| Q-81 | How is the console published, and how is a private store kept private (R-8, C-7)? | **As built:** the reports repository's workflow builds it after each harvest and by hand, and keeps it as an artifact for 14 days, readable by whoever can read that repository's Actions. GitHub Pages is off by default; `REVIEW_BOT_CONSOLE_PAGES=public` publishes it only while the repository is public, `=private` only while it is private, as the owner's statement that its Pages site is access-controlled (GitHub Enterprise Cloud). The workflow cannot check the site's visibility itself. No other host is supported |
+| Q-82 | Can rules be edited from the console (R-8, R-9 "the console edits a rule by opening a PR")? | **As built:** no. A static site cannot open a PR without a token in the browser or a server holding one, and either would be a write path outside the reviewed workflow. Rules change by a PR to the rules repository written by a person; the console only shows them. A served console (Q-25) could add an editor that opens PRs with the person's own GitHub login |

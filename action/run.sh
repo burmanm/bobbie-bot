@@ -497,6 +497,17 @@ case "$cmd" in
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
     ;;
 
+  console)
+    # The review console (R-8): static pages from the store, mounted
+    # read-only, into the out directory, which must be empty. No token, no
+    # key and no network: the pages are built from the store alone.
+    store="$(workspace_dir store-dir "${RB_STORE_DIR:-}" existing)" || exit 2
+    out="$(workspace_dir out-dir "${RB_OUT_DIR:-}")" || exit 2
+    [[ -z "$(ls -A "$out")" ]] || fail "out-dir must be empty: $RB_OUT_DIR"
+    docker_args+=(--network none -v "$store:/store:ro" -v "$out:/out")
+    untrusted docker "${docker_args[@]}" "$image" console --store /store --out /out --name "$name"
+    ;;
+
   learn-publish)
     # Posts each repository's report issue (L-1) in this repository (repo)
     # with GH_TOKEN (issues: write here, nothing on the reviewed ones). The
