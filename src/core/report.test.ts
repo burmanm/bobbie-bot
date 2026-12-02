@@ -182,3 +182,58 @@ test("hostile text in the store renders inert (H-51)", () => {
   }
   assert.ok(!md.includes("y".repeat(200)), "long store strings are cut");
 });
+
+test("R-10 shadow outcomes per rule: would have merged, clean, what followed, open apart; inert Markdown", () => {
+  const shadow = (n: number, state: PrMetrics["state"], rule: string, followed?: { changesRequested: number; peopleThreads: number; pushes: number; reverted: boolean }): PrMetrics =>
+    prMetricsRecord({
+      prNumber: n,
+      state,
+      ...(state === "open" ? {} : { timings: { endedAt: "2026-11-20T10:00:00Z", authorTurnaroundMs: [], backToAuthor: 0 } }),
+      autoMerge: {
+        verdicts: 1,
+        eligible: followed === undefined && state !== "open" ? 0 : 1,
+        wouldHaveMerged: followed !== undefined || state === "open",
+        ...(followed === undefined && state !== "open"
+          ? {}
+          : {
+              first: { at: "2026-11-19T10:00:00.000Z", headSha: "a".repeat(40), rule, level: "org", mode: "shadow" },
+              followed: followed ?? { changesRequested: 0, peopleThreads: 0, pushes: 0, reverted: false },
+              clean: followed === undefined || (followed.changesRequested === 0 && followed.peopleThreads === 0 && !followed.reverted),
+            }),
+      },
+    });
+  const input: ReportInput = {
+    name: "main",
+    toolVersion: "0.0.0",
+    repos: [
+      {
+        repo: "o/r",
+        metrics: [
+          shadow(1, "merged", "docs", { changesRequested: 0, peopleThreads: 0, pushes: 0, reverted: false }),
+          shadow(2, "merged", "docs", { changesRequested: 1, peopleThreads: 0, pushes: 1, reverted: false }),
+          shadow(3, "merged", "docs", { changesRequested: 0, peopleThreads: 0, pushes: 0, reverted: true }),
+          shadow(4, "closed", "deps`|x", { changesRequested: 0, peopleThreads: 2, pushes: 0, reverted: false }),
+          shadow(5, "merged", "none"),
+          shadow(6, "open", "docs"),
+          prMetricsRecord({ prNumber: 7, state: "merged", timings: { endedAt: "2026-11-20T10:00:00Z", authorTurnaroundMs: [], backToAuthor: 0 } }),
+        ],
+        outcomes: [],
+      },
+    ],
+  };
+  const r = buildReport(input);
+  assert.ok(Value.Check(LoopReport, r), JSON.stringify([...Value.Errors(LoopReport, r)].slice(0, 3)));
+  assert.deepEqual(r.repos[0]!.autoMerge, {
+    prsWithVerdict: 6,
+    rules: [
+      { rule: "deps`|x", level: "org", mode: "shadow", wouldHaveMerged: 1, clean: 0, changesRequested: 0, peopleThreads: 1, pushedAfter: 0, reverted: 0, open: 0, notClean: [4] },
+      { rule: "docs", level: "org", mode: "shadow", wouldHaveMerged: 3, clean: 1, changesRequested: 1, peopleThreads: 0, pushedAfter: 1, reverted: 1, open: 1, notClean: [2, 3] },
+    ],
+  });
+  const md = renderReportMarkdown(r);
+  assert.match(md, /### Auto-merge rules, shadow \(R-10\)/);
+  assert.match(md, /\| `org:docs` \| `shadow` \| 3 \| 1 \| 1 \| 0 \| 1 \| 1 \| 1 \| PR 2, PR 3 \|/);
+  assertNoCommandLines(md);
+  // No verdict anywhere: no section.
+  assert.equal(buildReport({ ...input, repos: [{ repo: "o/r", metrics: [input.repos[0]!.metrics[6]!], outcomes: [] }] }).repos[0]!.autoMerge, undefined);
+});

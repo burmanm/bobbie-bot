@@ -72,7 +72,7 @@ const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:St
   }
 }`;
 
-interface TimelineNode {
+export interface TimelineNodeJson {
   __typename?: string;
   createdAt?: string;
   submittedAt?: string | null;
@@ -83,6 +83,8 @@ interface TimelineNode {
   requestedReviewer?: { __typename?: string } | null;
   commit?: { oid?: string; committedDate?: string } | null;
   afterCommit?: { oid?: string } | null;
+  /** CrossReferencedEvent: the PR or issue that referenced this one. */
+  source?: { __typename?: string; number?: number; title?: string; body?: string | null; merged?: boolean; mergedAt?: string | null; repository?: { nameWithOwner?: string } | null } | null;
 }
 
 interface PullJson {
@@ -95,7 +97,7 @@ interface PullJson {
       mergedAt?: string | null;
       closedAt?: string | null;
       author?: ActorJson | null;
-      timelineItems?: { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: TimelineNode[] };
+      timelineItems?: { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: TimelineNodeJson[] };
     } | null;
   } | null;
 }
@@ -104,7 +106,7 @@ const PULL_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Strin
   repository(owner:$owner,name:$name){
     pullRequest(number:$number){
       number state isDraft createdAt mergedAt closedAt author{login __typename}
-      timelineItems(first:100,after:$after,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT,REVIEW_REQUESTED_EVENT,PULL_REQUEST_REVIEW,MERGED_EVENT,CLOSED_EVENT,REOPENED_EVENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT]){
+      timelineItems(first:100,after:$after,itemTypes:[READY_FOR_REVIEW_EVENT,CONVERT_TO_DRAFT_EVENT,LABELED_EVENT,REVIEW_REQUESTED_EVENT,PULL_REQUEST_REVIEW,MERGED_EVENT,CLOSED_EVENT,REOPENED_EVENT,PULL_REQUEST_COMMIT,HEAD_REF_FORCE_PUSHED_EVENT,CROSS_REFERENCED_EVENT]){
         pageInfo{hasNextPage endCursor}
         nodes{
           __typename
@@ -118,14 +120,29 @@ const PULL_QUERY = `query($owner:String!,$name:String!,$number:Int!,$after:Strin
           ... on ReopenedEvent{createdAt}
           ... on PullRequestCommit{commit{oid committedDate}}
           ... on HeadRefForcePushedEvent{createdAt afterCommit{oid}}
+          ... on CrossReferencedEvent{createdAt source{__typename ... on PullRequest{number title body merged mergedAt repository{nameWithOwner}}}}
         }
       }
     }
   }
 }`;
 
+/**
+ * R-10: a merged PR of the same repository that GitHub's revert button
+ * made: title `Revert "…"`, body starting `Reverts <owner/name>#<number>`.
+ */
+export function revertOf(n: TimelineNodeJson, repo: string, pr: number): TimelineEvent | undefined {
+  const src = n.source;
+  if (src?.__typename !== "PullRequest" || src.merged !== true || !src.mergedAt || typeof src.number !== "number") return undefined;
+  if (src.repository?.nameWithOwner?.toLowerCase() !== repo.toLowerCase()) return undefined;
+  if (!(src.title ?? "").startsWith('Revert "')) return undefined;
+  const m = /^Reverts ([A-Za-z0-9-]+\/[A-Za-z0-9._-]+)#([0-9]+)\b/.exec((src.body ?? "").trimStart());
+  if (m === null || m[1]!.toLowerCase() !== repo.toLowerCase() || Number(m[2]) !== pr) return undefined;
+  return { kind: "reverted", at: src.mergedAt, by: src.number };
+}
+
 /** One timeline node as an event, or undefined for what the metrics do not use. */
-function timelineEvent(n: TimelineNode): TimelineEvent | undefined {
+function timelineEvent(n: TimelineNodeJson): TimelineEvent | undefined {
   const at = n.createdAt;
   switch (n.__typename) {
     case "ReadyForReviewEvent":
@@ -213,7 +230,7 @@ export class GitHubHarvestSource implements HarvestSource {
       if (p == null || typeof p.createdAt !== "string") throw new Error(`PR ${n}: not found`);
       pr ??= p;
       for (const node of p.timelineItems?.nodes ?? []) {
-        const e = timelineEvent(node);
+        const e = node.__typename === "CrossReferencedEvent" ? revertOf(node, this.repo, n) : timelineEvent(node);
         if (e !== undefined) events.push(e);
       }
       const info = p.timelineItems?.pageInfo;

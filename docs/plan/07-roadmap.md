@@ -558,6 +558,14 @@ passed by the action) and reads extra never-eligible globs from
 `reviewBot.autoMerge.neverEligible` in `settings.json`; GitHub's
 `author_association` decides who is an outside contributor (Q-74).
 
+As built (step 3): the harvest's per-PR record has `autoMerge`: the
+verdicts, the first eligible one and what followed it (people's change
+requests and threads, pushes, a revert read from GitHub's cross-reference
+of a revert PR), and whether it stayed clean; a PR a rule would have
+merged is read again for 14 days after it ended. The Loop A report has
+per rule the ended PRs it would have merged, clean or not, and the open
+ones (Q-77).
+
 Exit: one rule acts on the pilot after a shadow period in which no PR it
 would have merged was later changed at a person's request or reverted.
 
@@ -673,3 +681,4 @@ until the owner decides otherwise.
 | Q-74 | Who is an outside contributor for R-10 (C-4)? | **As built:** an author whose GitHub `author_association` is not `OWNER`, `MEMBER` or `COLLABORATOR`, or whose association is not known. `MEMBER` counts as inside although an organization member may lack write access to the repository; the gate's permission check is not passed to the review. Bots such as Dependabot are usually outside, so a rule for them sets `outsideContributors: true` and names them in `authors` |
 | Q-75 | Which files make a PR never eligible (R-10)? | **As built:** `.github/**` (workflows, actions, `CODEOWNERS` there), `.review/**` (bot settings, guards, rules, vendored guidelines), `.pi/**`, any `REVIEW.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CODEOWNERS`, the agent directory's path when the review is told it, the operator's extra globs, and on the rules repository `org/` and `repos/`. Matched against new and old names |
 | Q-76 | When is a verdict recorded (R-10 step 2 "on every run")? | **As built:** on every run of the review job, skips and failures included, when at least one `automerge.yaml` was read (a repository with no rules gets no verdict field). It is computed when the check is completed, so it sees the final conclusion, the findings as published and the rechecks. The gate's own records (not authorized, CI failed, superseded) have no verdict: the gate loads no rules, and those PRs are not eligible anyway |
+| Q-77 | What counts as "what followed" a would-have-merged verdict (R-10 step 3), and for how long is it watched? | **As built:** after the first eligible verdict of the PR (its run's end): reviews requesting changes by people other than the author, review threads people opened (bots' are not counted), new heads pushed, and a revert, which is a merged PR of the same repository whose title starts `Revert "` and whose body starts `Reverts <owner/name>#<n>` (GitHub's revert button; a hand-written revert is missed). Clean means no change request, no person's thread and no revert; pushes alone do not make it unclean, since the author may push for any reason. The harvest reads such a PR again for 14 days after it ended; a later revert is missed. "Missed findings" (O-1) are not compared to the verdict time |

@@ -71,6 +71,16 @@ envelope (`kind: "pr-metrics"`). Where the table leaves a choice:
   bugs from `Follow-up to: #N` are not read yet.
 - The record also lists the runs' served models and method-skill hashes,
   for the aggregates' breakdown. No login is stored (O-4).
+- *Auto-merge shadow* ([R-10](07-roadmap.md#r-10--auto-merge-rules) step
+  3, Q-77): when a run recorded an eligibility verdict, the record counts
+  the verdicts, and for the first eligible one (the time a rule would have
+  merged the PR) what followed: reviews by people other than the author
+  requesting changes, review threads people opened, new heads pushed, and
+  a revert (a merged PR of GitHub's revert button, `Reverts <repo>#<n>`).
+  *Clean* is none of the first two and no revert. The harvest reads such
+  a PR again for 14 days after it ended to see a revert. The report lists,
+  per rule, the ended PRs it would have merged, how many were clean and
+  which were not.
 
 ### Per PR, timings
 

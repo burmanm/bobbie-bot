@@ -543,6 +543,10 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   [10-metrics.md](plan/10-metrics.md#aggregates) ("As built").
 - The same store gives the same output, byte for byte, so the report can
   be committed next to the store and diffed.
+- With auto-merge rules in shadow ([below](#auto-merge-rules-shadow)), an
+  "Auto-merge rules, shadow" table per repository: for each rule, the
+  ended PRs it would have merged, how many were clean (no change request,
+  no person's thread, no revert after the verdict) and which were not.
 - Everything taken from the store (model ids, hashes, paths of missed
   findings, which come from PR threads) is shown as inert code, so the
   Markdown is safe to post in an issue (H-51). The learn job will post it

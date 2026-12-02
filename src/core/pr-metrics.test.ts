@@ -253,3 +253,72 @@ test("timings: closed without merge ends at the close with no human-review time;
   const plain: PullTimeline = { author: "author", state: "open", createdAt: at("09:00"), isDraft: false, events: [{ kind: "review", at: at("09:20"), id: "900", author: bot, state: "COMMENTED" }] };
   assert.equal(prMetrics({ ...fixture(), timeline: plain }).timings.timeToFirstBotReviewMs, 20 * MIN);
 });
+
+// ---- R-10 step 3: shadow outcomes -------------------------------------------------
+
+function verdict(head: string, eligible: boolean): NonNullable<RunRecord["run"]["autoMerge"]> {
+  return {
+    headSha: head,
+    eligible,
+    ...(eligible ? { rule: { id: "docs", level: "repository" as const, source: ".review/automerge.yaml", mode: "shadow" as const } } : {}),
+    blockers: eligible ? [] : ["1 Important finding published"],
+    rules: [{ id: "docs", level: "repository", source: ".review/automerge.yaml", mode: "shadow", eligible: true, failed: [] }],
+    guards: { checked: 0, matched: [] },
+    errors: [],
+  };
+}
+
+function shadowInput(over: { events?: TimelineEvent[]; threads?: ReviewThread[]; records?: RunRecord[]; state?: PullTimeline["state"] } = {}): PrMetricsInput {
+  const first = record({ runId: "r1", head: H(2), startedAt: at("10:00") });
+  first.run.autoMerge = verdict(H(2), false);
+  const second = record({ runId: "r2", head: H(3), startedAt: at("11:00") });
+  second.run.autoMerge = verdict(H(3), true);
+  const plain = record({ runId: "r0", head: H(2), startedAt: at("09:00") });
+  return {
+    repo: "o/r",
+    prNumber: 7,
+    toolVersion: "0.0.0",
+    generatedAt: at("20:00"),
+    records: over.records ?? [plain, second, first],
+    outcomes: [],
+    threads: over.threads ?? [],
+    timeline: { author: author.login, state: over.state ?? "merged", createdAt: at("08:00"), isDraft: false, mergedAt: at("19:00"), events: over.events ?? [{ kind: "merged", at: at("19:00") }] },
+  };
+}
+
+test("R-10 shadow: the first eligible verdict, and a clean PR when nothing followed it", () => {
+  const m = prMetrics(shadowInput({ events: [{ kind: "review", at: at("10:30"), id: "9", author: maint, state: "CHANGES_REQUESTED" }, { kind: "merged", at: at("19:00") }] }));
+  assert.ok(Value.Check(PrMetrics, m), JSON.stringify([...Value.Errors(PrMetrics, m)].slice(0, 3)));
+  assert.deepEqual(m.autoMerge, {
+    verdicts: 2,
+    eligible: 1,
+    wouldHaveMerged: true,
+    first: { at: "2026-11-20T11:00:00.000Z", headSha: H(3), rule: "docs", level: "repository", mode: "shadow" },
+    followed: { changesRequested: 0, peopleThreads: 0, pushes: 0, reverted: false },
+    clean: true,
+  });
+});
+
+test("R-10 shadow: change requests, people's threads, pushes and a revert after the verdict are each counted; before it they are not", () => {
+  const events: TimelineEvent[] = [
+    { kind: "review", at: at("12:00"), id: "10", author: maint, state: "CHANGES_REQUESTED" },
+    // The author's own and a bot's change requests do not count.
+    { kind: "review", at: at("12:05"), id: "11", author, state: "CHANGES_REQUESTED" },
+    { kind: "review", at: at("12:06"), id: "12", author: otherBot, state: "CHANGES_REQUESTED" },
+    { kind: "commit", at: at("13:00"), sha: H(4) },
+    { kind: "merged", at: at("19:00") },
+    { kind: "reverted", at: at("21:00"), by: 9 },
+  ];
+  const threads = [thread([comment("50", maint, "This breaks the docs build", at("12:30"))]), thread([comment("51", maint, "Earlier", at("10:45"))]), thread([comment("52", otherBot, "lint", at("12:40"))])];
+  const m = prMetrics(shadowInput({ events, threads }));
+  assert.deepEqual(m.autoMerge!.followed, { changesRequested: 1, peopleThreads: 1, pushes: 1, reverted: true });
+  assert.equal(m.autoMerge!.clean, false);
+});
+
+test("R-10 shadow: no verdict, no field; verdicts never eligible, no first", () => {
+  const plain = shadowInput({ records: [record({ runId: "r0", head: H(2), startedAt: at("09:00") })] });
+  assert.equal(prMetrics(plain).autoMerge, undefined);
+  const never = record({ runId: "r1", head: H(2), startedAt: at("10:00") });
+  never.run.autoMerge = verdict(H(2), false);
+  assert.deepEqual(prMetrics(shadowInput({ records: [never] })).autoMerge, { verdicts: 1, eligible: 0, wouldHaveMerged: false });
+});
