@@ -312,6 +312,11 @@ test("learn (R-5): the store read-only, the out directory read-write, GH_TOKEN b
   assert.deepEqual(argv.slice(argv.indexOf("review-bot-action:local") + 1), [
     "learn", "report", "--store", "/store", "--name", "main", "--from-github", "--out", "/out", "--repo", "o/a", "--repo", "o/b", "--since", "2026-09-01",
   ]);
+  // R-9: shared lessons name the rules repository; nothing is fetched from it.
+  const rules = await run(s, { RB_COMMAND: "learn", RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "learn-out", RB_RULES_REPO: "o/review-rules" });
+  assert.equal(rules.code, 0, rules.stderr);
+  assert.deepEqual(flagValues(rules.calls.at(-1)!, "--rules-repo"), ["o/review-rules"]);
+  assert.ok(!rules.calls.some((c) => c.includes("fetch-rules")));
   for (const bad of [
     { RB_STORE_DIR: "missing", RB_OUT_DIR: "o" },
     { RB_STORE_DIR: "reports/review-bot", RB_OUT_DIR: "" },

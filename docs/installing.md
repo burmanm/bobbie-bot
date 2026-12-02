@@ -575,6 +575,12 @@ node src/cli/main.ts learn report --store ~/review-store --since 2026-09-01 --fo
   reviews with the lines they applied. Owners decide what to prune.
 - Suggested actions are only suggestions: the report proposes nothing by
   itself. Reply reasons and paths are shown as inert code (H-51).
+- **Shared lessons** (L-3 level 5): the same kind of comment (outcome,
+  category, place; the cited rule is not compared) at the threshold in two
+  or more repositories, or missed issues at the same place, are listed
+  once, with each repository's cluster. `--rules-repo owner/name` names the
+  organization's [rules repository](#central-rules) as where they land
+  (`org/REVIEW.md`); the learn workflow passes `REVIEW_BOT_RULES_REPO`.
 
 ### The learn workflow (R-5)
 

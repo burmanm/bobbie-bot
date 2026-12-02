@@ -538,6 +538,8 @@ test("learn report: the container gets a read-only App token (contents, issues) 
   assert.equal(l.with?.command, "learn");
   assert.equal(l.with?.token, "${{ steps.read.outputs.token }}");
   assert.equal(l.with?.["store-dir"], "reports/review-bot");
+  assert.equal(l.with?.["rules-repo"], "${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}");
+  assert.equal(l.with?.["rules-token"], undefined, "the learn report reads nothing from the rules repository");
   assert.doesNotMatch(JSON.stringify(l), /github\.token|secrets\./);
   const co = steps.find((s) => s.id === "checkout")!;
   assert.equal(co.with?.["persist-credentials"], false);

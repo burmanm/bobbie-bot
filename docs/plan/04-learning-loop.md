@@ -111,6 +111,11 @@ Notes:
 - Vendored shared files are never edited in place (RP D8). For level 5 the
   learn job opens an issue or PR against the source-of-truth repository, or
   proposes a repo-specific exception line in that repo's `REVIEW.md`.
+- As built (R-9 steps 5 and 6): the learn report lists *shared lessons*,
+  the same kind of comment at the threshold in two or more repositories
+  (Q-70), and names the organization's rules repository's `org/REVIEW.md`
+  as where they land ([R-9](07-roadmap.md#r-9--central-rules)). A learn
+  proposal can target a file of the rules repository and become a PR there.
 - A mechanical rule that cannot yet be a check may sit in `REVIEW.md`
   marked *(CI)* / temporary, as the pilot file already does. The learn job
   tracks these and proposes the check.

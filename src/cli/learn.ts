@@ -59,7 +59,11 @@ export const LEARN_USAGE = `  review-bot learn report --store <dir> [--repo o/r]
                   (default branch) and its learn PRs (L-8), read-only, with
                   GH_TOKEN (contents: read, issues: read). --out <dir>:
                   write <dir>/<owner>/<repo>/<name>/ learn.json, learn.md,
-                  report.json (Loop A) and issue.md instead of stdout
+                  report.json (Loop A) and issue.md instead of stdout.
+                  --rules-repo o/rules: the organization's rules repository
+                  (R-9), named as where shared lessons land: the same kind
+                  of comment at the threshold in two or more repositories
+                  (L-3 level 5), listed with or without it
   review-bot learn draft --store <dir> --repo o/r (--review-md <file> | --from-github)
                   (--model <provider/id> | --script <file>) [--agent-dir <dir>]
                   [--max-drafts ${DEFAULT_MAX_DRAFTS}] [--max-cost 0.5] [--name main] [--since] [--min-prs]
@@ -169,6 +173,7 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
         "review-md": { type: "string", multiple: true },
         "prune-days": { type: "string" },
         "from-github": { type: "boolean" },
+        "rules-repo": { type: "string" },
         out: { type: "string" },
       },
       strict: true,
@@ -187,6 +192,7 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
   if (a.since !== undefined && (!SINCE_RE.test(a.since) || Number.isNaN(Date.parse(a.since)))) problems.push("--since must be a date, e.g. 2026-11-02, or an ISO time in UTC");
   const minPrs = a["min-prs"] === undefined ? LEARN_MIN_PRS : /^[1-9][0-9]{0,3}$/.test(a["min-prs"]) ? Number(a["min-prs"]) : NaN;
   if (Number.isNaN(minPrs)) problems.push("--min-prs must be a whole number from 1");
+  if (a["rules-repo"] !== undefined && !REPO_RE.test(a["rules-repo"])) problems.push(`--rules-repo must be owner/name: ${JSON.stringify(a["rules-repo"])}`);
   if (format !== "md" && format !== "json") problems.push(`--format must be md or json: ${JSON.stringify(format)}`);
   const pruneDays = a["prune-days"] === undefined ? undefined : /^[1-9][0-9]{0,4}$/.test(a["prune-days"]) ? Number(a["prune-days"]) : NaN;
   if (pruneDays !== undefined && Number.isNaN(pruneDays)) problems.push("--prune-days must be a whole number of days from 1");
@@ -252,9 +258,17 @@ async function runLearnReport(argv: string[], io: Io, deps: LearnDeps): Promise<
     return 1;
   }
   const since = a.since !== undefined ? { since: a.since } : {};
-  const report = buildLearnReport({ name, toolVersion: BOT_VERSION, minPrs, ...since, ...(pruneDays !== undefined ? { pruneDays } : {}), repos });
+  const report = buildLearnReport({
+    name,
+    toolVersion: BOT_VERSION,
+    minPrs,
+    ...since,
+    ...(pruneDays !== undefined ? { pruneDays } : {}),
+    ...(a["rules-repo"] !== undefined ? { rulesRepo: a["rules-repo"] } : {}),
+    repos,
+  });
   const above = report.repos.reduce((n, r) => n + r.clusters.filter((c) => c.meetsThreshold).length + r.missed.filter((m) => m.meetsThreshold).length, 0);
-  io.stderr(`learn ai-review/${name}: ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}, ${above} cluster(s) at the threshold\n`);
+  io.stderr(`learn ai-review/${name}: ${repos.length} repositor${repos.length === 1 ? "y" : "ies"}, ${above} cluster(s) at the threshold, ${report.shared?.length ?? 0} shared lesson(s)\n`);
 
   if (a.out === undefined) {
     io.stdout(format === "json" ? `${JSON.stringify(report, null, 2)}\n` : renderLearnMarkdown(report, { serverUrl }));

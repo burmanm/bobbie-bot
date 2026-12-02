@@ -467,6 +467,8 @@ case "$cmd" in
     out="$(workspace_dir out-dir "${RB_OUT_DIR:-}")" || exit 2
     args=(learn report --store /store --name "$name" --from-github --out /out)
     repo_flags
+    # R-9: shared lessons (L-3 level 5) name the rules repository as where they land.
+    if [[ -n "$rules_repo" ]]; then args+=(--rules-repo "$rules_repo"); fi
     if [[ -n "${RB_SINCE:-}" ]]; then
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}(T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z)?$ ]] || fail "since must be a date or an ISO time in UTC"
       args+=(--since "$RB_SINCE")

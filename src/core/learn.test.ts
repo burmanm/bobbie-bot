@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Value } from "typebox/value";
-import { buildLearnReport, type LearnInput, LearnReport, locationPattern, renderLearnMarkdown, threadLink } from "./learn.ts";
+import { buildLearnReport, type LearnInput, LearnReport, learnReportFor, locationPattern, renderLearnMarkdown, threadLink } from "./learn.ts";
 import { parseRuleRef, ruleKey } from "./learn-rules.ts";
 import { assertInert, assertNoCommandLines } from "./markdown-testing.ts";
 import type { FindingOutcome } from "./outcomes.ts";
@@ -212,4 +212,49 @@ test("an empty store", () => {
   assert.match(renderLearnMarkdown(r), /No repositories in the store/);
   const one = buildLearnReport({ name: "main", toolVersion: "0.0.0", repos: [{ repo: "o/r", outcomes: [], metrics: [] }] });
   assert.match(renderLearnMarkdown(one), /No cluster reaches the threshold\./);
+});
+
+test("shared lessons (L-3 level 5, R-9): the same kind of comment at the threshold in two repositories, whatever rule each cites", () => {
+  const input = fixture();
+  const first = input.repos[0]!;
+  // A second repository: the same wrong-on-pkg cluster, citing its own REVIEW.md; the same missed place; and one cluster under the threshold.
+  input.repos = [
+    first,
+    {
+      repo: "o/s",
+      outcomes: [21, 22, 23].map((n) => prWith(n, [wrongCache("maintainer", { ruleRefs: ["REVIEW.md: Don't flag 2"] })])),
+      metrics: first.metrics.map((m) => ({ ...m, repo: "o/s" })),
+    },
+    { repo: "o/t", outcomes: [31, 32].map((n) => prWith(n, [wrongCache()])), metrics: [] },
+  ];
+  const r = buildLearnReport({ ...input, rulesRepo: "o/review-rules" });
+  assert.ok(Value.Check(LearnReport, r), JSON.stringify([...Value.Errors(LearnReport, r)].slice(0, 3)));
+  assert.equal(r.rulesRepo, "o/review-rules");
+  const shared = r.shared ?? [];
+  assert.deepEqual(
+    shared.map((l) => [l.kind, l.outcome ?? null, l.pattern, l.action, l.repos.map((x) => `${x.repo}:${x.prs}`), l.target]),
+    [
+      ["outcomes", "wrong", "pkg/**/*.go", "clarify-or-dont-flag", ["o/r:3", "o/s:3"], "o/review-rules:org/REVIEW.md"],
+      ["missed", null, "internal/**/*.go", "focus-on", ["o/r:3", "o/s:3"], "o/review-rules:org/REVIEW.md"],
+    ],
+  );
+  for (const l of shared) for (const x of l.repos) assert.ok(r.repos.find((y) => y.repo === x.repo)!.clusters.concat().some((c) => c.id === x.cluster) || r.repos.find((y) => y.repo === x.repo)!.missed.some((m) => m.id === x.cluster));
+  // Stable ids, same bytes.
+  assert.deepEqual(buildLearnReport({ ...input, rulesRepo: "o/review-rules" }), r);
+  const md = renderLearnMarkdown(r);
+  assert.match(md, /## Shared lessons \(L-3 level 5\)/);
+  assert.match(md, /`o\/review-rules`: `org\/REVIEW.md`/);
+  const section = md.slice(md.indexOf("## Shared lessons"), md.indexOf("\n## ", md.indexOf("## Shared lessons") + 1));
+  assertNoCommandLines(section);
+  assertInert(section.split("\n").filter((l) => !/^\| ---(?: \| ---)* \|$/.test(l)).join("\n"));
+
+  // Each repository's issue shows the shared lessons it is part of.
+  assert.equal(learnReportFor(r, "o/s").shared?.length, 2);
+  assert.equal(learnReportFor(r, "o/t").shared, undefined);
+  // One repository alone, or the second under the threshold: none. A fixed cluster (no REVIEW.md action) is never shared.
+  assert.equal(buildLearnReport(fixture()).shared, undefined);
+  assert.equal(buildLearnReport({ ...input, repos: [first, input.repos[2]!] }).shared, undefined);
+  assert.throws(() => buildLearnReport({ ...input, rulesRepo: "not a repo" }), /invalid rules repository/);
+  // Without a rules repository the lesson is listed with no target.
+  assert.equal(buildLearnReport(input).shared?.[0]?.target, undefined);
 });
