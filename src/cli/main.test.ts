@@ -151,6 +151,36 @@ test("--agent-dir (F-7): settings reach the run; a broken settings.json is a con
   assert.match(missing.out.stderr, /cannot read/);
 });
 
+test("an ACP agent defined only in settings.json reviews, and its usage post-processor fills the record (R-7 steps 2 and 4)", async () => {
+  const { mkdirSync, writeFileSync } = await import("node:fs");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = join(work, "agent-acp");
+  mkdirSync(dir);
+  const db = join(work, "bob.db");
+  const conn = new DatabaseSync(db);
+  conn.exec("CREATE TABLE tasks (id TEXT PRIMARY KEY, env TEXT, costs TEXT); CREATE TABLE messages (id TEXT PRIMARY KEY, task_id TEXT, data TEXT);");
+  conn.close();
+  const fake = join(dirname(fileURLToPath(import.meta.url)), "..", "agent", "acp", "fake-agent.ts");
+  writeFileSync(
+    join(dir, "settings.json"),
+    JSON.stringify({ reviewBot: { acpAgents: { bob: { command: process.execPath, args: [fake, "bob"], env: { FAKE_BOB_DB: "$TEST_BOB_DB" }, usage: { from: "bob", db } } } } }),
+  );
+  const cap = io();
+  const code = await main(
+    ["review", "--dry-run", "--fixture", FIXTURE, "--agent-dir", dir, "--model", "reviewer=acp/bob", "--no-modcache", "--runs-dir", join(work, "runs"), "--quiet"],
+    cap.io,
+    { env: { ...process.env, TEST_BOB_DB: db } },
+  );
+  assert.equal(code, 0, cap.out.stderr + cap.out.stdout);
+  const runs = (await import("node:fs")).readdirSync(join(work, "runs")).map((d) => join(work, "runs", d, "08-record.json"));
+  const record = runs.map((f) => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return undefined; } }).find((r) => r?.run?.steps?.some((s: { configuredModel: string }) => s.configuredModel === "acp/bob"));
+  const step = record.run.steps.find((s: { configuredModel: string }) => s.configuredModel === "acp/bob");
+  assert.deepEqual(step.servedModels, ["premium-ide"]);
+  assert.deepEqual(step.usage.agent, { reader: "bob", status: "ok", billed: false, cost: 0.289056, unit: "bob-cost", contextTokens: 17333 });
+  assert.deepEqual(step.usage.sources, { tokens: "none", cost: "post-processor", model: "post-processor" });
+  assert.equal(step.usageComplete, false);
+});
+
 test("--agent-dir with --knowledge-dir (F-7, A-5): knowledge beside the agent directory runs; knowledge inside it is refused", async () => {
   const { cpSync, mkdirSync, writeFileSync } = await import("node:fs");
   const agent = join(work, "agent-knowledge", "agent");

@@ -314,6 +314,19 @@ ACP agents ([A-2](02-architecture.md#a-2--modules)) keep their own
 `--acp-agent` configuration and workspace for now. If ACP is later offered
 as a pi provider package, it moves into `settings.json` like any other.
 
+As built (R-7 step 4): not as a provider package. pi 1.5.2's provider API
+(`registerProvider` with `streamSimple(model, transcript, options)`) is one
+model completion: it gets no working directory and no read roots, and the
+tools an ACP agent runs inside its own loop never pass through pi. The
+agent could then be neither placed in the workspace of read-root links nor
+held to them (C-3a), and pi's tool guard and accounting would not see its
+reads. Instead the agents are defined in the bot's own key,
+`reviewBot.acpAgents` in `settings.json` (as `--acp-config`'s `agents`;
+`env` values only `$NAME` references to the review's environment; a
+relative `command` path in the agent directory), and still run through the
+bot's ACP step. `--acp-config` and `--acp-agent` replace an agent of the
+same name ([Q-97](07-roadmap.md#open)).
+
 ### To verify before implementing (pi 1.5.2)
 
 | # | Question | Status (probed 2026-11-22, macOS) |

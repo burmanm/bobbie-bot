@@ -55,7 +55,7 @@ async function onRequest(method: string, params: Record<string, unknown>): Promi
       if (scenario === "bob") {
         // Like bob (Q-21): no usage over ACP; the session's spend goes to its own SQLite store.
         const db = process.env.FAKE_BOB_DB;
-        if (db !== undefined) {
+        if (db !== undefined && prompts === 1) {
           const { DatabaseSync } = await import("node:sqlite");
           const conn = new DatabaseSync(db);
           const env = JSON.stringify({ workspace: process.cwd(), model: { id: "premium-ide", provider: "" } });

@@ -152,6 +152,7 @@ merged.
 | `reviewBot.roles.<role>.tools` | Changes to the role's read-only default, in pi's `defaultTools` syntax: `"+codemode"` enables codemode for that role, `"+<tool>"` a tool from a listed package, `"-<tool>"` removes one |
 | `reviewBot.codemode.models` | `true` lets codemode scripts call `models.*` (default `false`) |
 | `reviewBot.limits`, `skip`, `ci`, `authorization` | As in `.review/review-bot.yaml`, which can only narrow them |
+| `reviewBot.acpAgents` | ACP agents a role's `acp/<name>` model can name, as `--acp-config`'s `agents`: `command`, `args`, `env`, `model`, `usage`. `env` values must be `$NAME` references to the review step's environment (pass them with `provider-env`), so no key is written here; a `command` path without a leading `/` is relative to the agent directory. The action's `acp-config` replaces an agent of the same name |
 | `reviewBot.unverified` | `post` (default): an Important finding the verifier could neither confirm nor refute is a thread labelled unverified. `summary`: it is listed in the summary only and opens no thread (Q-8). Not settable in the YAML |
 
 `models.json` (optional) holds custom providers and endpoints, extra model

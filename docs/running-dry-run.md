@@ -327,6 +327,11 @@ root. Use absolute paths for local scripts. It needs its own credentials
 it. Its isolation is weaker than the pi step's (see `src/agent/README.md`,
 "ACP agents"), and spend is only counted if the agent reports a cost.
 
+The agent directory's `settings.json` can define agents too, under
+`reviewBot.acpAgents` in the same shape, with `env` values as `$NAME`
+references to the environment (`--agent-dir`; the flags replace an agent
+of the same name).
+
 **Usage from the agent's own records.** An agent that reports no usage
 over ACP (bob reports none) leaves the step's cost at 0 with
 `usageComplete: false`. Add `"usage": "bob"` to its definition (or
