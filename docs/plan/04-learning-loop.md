@@ -387,6 +387,18 @@ What the bot owes this activity:
 - **An import path for independent reviews**: a review produced elsewhere,
   in the same payload shape, can be dropped next to a replay and diffed
   mechanically against it.
+  As built (R-7 step 5, `src/core/review-diff.ts`, `review-bot compare
+  <imported.json> <bot.json | case dir>`): the imported review is GitHub's
+  review payload, bare or as the bot's dry-run output; the other side is a
+  dry run's or live run's output, or an eval case directory, whose
+  `run-<n>.review.json` files are compared one by one. Inline comments are
+  matched by file and overlapping lines (`--tolerance` lines apart,
+  default 0), one to one, the same tag first. The diff lists the imported
+  comments the bot did not make, those it also made with "k of N runs"
+  and how often with the same tag, and the bot's comments the imported
+  review did not make. Summaries, replies and summary-only Pre-existing
+  items are not compared ([Q-98](07-roadmap.md#open)). JSON (`kind:
+  "review-diff"`) or inert Markdown.
 - **One way in for lessons**: they arrive as ordinary pull requests to the
   repository's files or to the method skill, and are checked by replay like
   any other change. A lesson only the cheaper model needs belongs in the

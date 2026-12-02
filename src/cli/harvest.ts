@@ -16,16 +16,17 @@
  * (listed), 2 usage error.
  */
 import { parseArgs } from "node:util";
-import { DEFAULT_HUMAN_LABEL } from "../core/index.ts";
+import { DEFAULT_HUMAN_LABEL, type HarvestHealth } from "../core/index.ts";
 import { DEFAULT_REVIEW_WORKFLOW, type HarvestReport, harvest } from "../learn/harvest.ts";
 import { GitHubHarvestSource } from "../learn/github-source.ts";
 import { type FetchLike, gitHubClientFromEnv } from "../platform/github-client.ts";
 import { BOT_NAME_RE, DirectoryStore } from "../store/index.ts";
 import type { Io } from "./main.ts";
+import { runMetricsCommand } from "./metrics.ts";
 
 export const HARVEST_USAGE = `  review-bot harvest --store <dir> [--repo o/r]... [--name main]
                   [--workflow ${DEFAULT_REVIEW_WORKFLOW}] [--since <ISO time>] [--pr N]...
-                  [--human-label ${DEFAULT_HUMAN_LABEL}]
+                  [--human-label ${DEFAULT_HUMAN_LABEL}] [--metrics-out <file.prom>]
                   Copy run records from the review workflow's artifacts into
                   the store directory and store each PR's finding outcomes
                   and metrics record (A-7, L-2, O-1), for each --repo
@@ -33,7 +34,10 @@ export const HARVEST_USAGE = `  review-bot harvest --store <dir> [--repo o/r]...
                   hands a PR to people, for the timings (Q-18).
                   --pr needs exactly one repository. Token in GH_TOKEN or
                   GITHUB_TOKEN with actions: read and pull-requests: read;
-                  only reads, so a user's token works (GH_TOKEN=$(gh auth token))
+                  only reads, so a user's token works (GH_TOKEN=$(gh auth token)).
+                  --metrics-out: after the store write, the O-5 series of
+                  every repository in the store as OpenMetrics, with this
+                  run's harvest-health gauges (review-bot metrics, R-7)
 `;
 
 export interface HarvestDeps {
@@ -62,6 +66,7 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
         since: { type: "string" },
         pr: { type: "string", multiple: true },
         "human-label": { type: "string" },
+        "metrics-out": { type: "string" },
       },
       strict: true,
       allowPositionals: false,
@@ -99,7 +104,20 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
   }
   const store = new DirectoryStore(a.store!, name);
   const reports: Array<{ repo: string } & Partial<HarvestReport> & { errors: string[] }> = [];
+  const now = deps.now ?? (() => new Date());
+  const health: HarvestHealth[] = [];
   for (const repo of repos) {
+    const startedAt = now();
+    const started = performance.now();
+    const note = (refused: number, errors: number) =>
+      health.push({
+        repo,
+        lastRunAt: startedAt.toISOString(),
+        ...(errors === 0 ? { lastSuccessAt: startedAt.toISOString() } : {}),
+        durationMs: Math.round(performance.now() - started),
+        refusedArtifacts: refused,
+        errors,
+      });
     let report: HarvestReport;
     try {
       report = await harvest({
@@ -120,8 +138,10 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
       const msg = e instanceof Error ? e.message : String(e);
       io.stderr(`harvest ${repo}: failed: ${msg}\n`);
       reports.push({ repo, errors: [msg] });
+      note(0, 1);
       continue;
     }
+    note(report.artifacts.refused.length, report.errors.length);
     for (const r of report.artifacts.refused) io.stderr(`${repo}: refused artifact ${r.name}: ${r.reason}\n`);
     for (const e of report.errors) io.stderr(`${repo}: failed: ${e}\n`);
     io.stderr(
@@ -131,5 +151,11 @@ export async function runHarvestCommand(argv: string[], io: Io, deps: HarvestDep
     reports.push({ repo, ...report });
   }
   io.stdout(`${JSON.stringify({ repos: reports }, null, 2)}\n`);
-  return reports.every((r) => r.errors.length === 0) ? 0 : 1;
+  let exported = true;
+  if (a["metrics-out"] !== undefined) {
+    // O-2 point 4: after the store write, from the store; the harvest's own figures only it knows (O-5).
+    const code = await runMetricsCommand(["--store", a.store!, "--name", name, "--out", a["metrics-out"]], io, { harvest: health });
+    exported = code === 0;
+  }
+  return reports.every((r) => r.errors.length === 0) && exported ? 0 : 1;
 }

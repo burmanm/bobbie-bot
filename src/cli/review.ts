@@ -15,6 +15,8 @@ import { PreparedSnapshots, preparedModcache } from "../ci/snapshot.ts";
 // Types only from agent/ and pipeline/index.ts: both load pi, which the CI
 // commands never need (F-7). The review imports them when it runs.
 import type { AcpAgentConfig, AgentStep, Script, ThinkingLevel } from "../agent/index.ts";
+import { parseAcpUsageConfig } from "../agent/acp/usage.ts";
+import { acpAgentsFromSettings } from "../pipeline/acp-agents.ts";
 import { THINKING_LEVELS } from "../agent/types.ts";
 import {
   defaultModcache,
@@ -254,9 +256,17 @@ function readAcpAgents(configFile: string | undefined, defs: string[] | undefine
         (env !== undefined && (typeof env !== "object" || env === null || !Object.values(env).every((v) => typeof v === "string"))) ||
         (a.model !== undefined && typeof a.model !== "string")
       ) {
-        throw new UsageError(`--acp-config: agent "${name}" needs a name of letters, digits, ".", "_", "-", a "command" string, and optional "args" (strings), "env" (string values), "model" (string)`);
+        throw new UsageError(`--acp-config: agent "${name}" needs a name of letters, digits, ".", "_", "-", a "command" string, and optional "args" (strings), "env" (string values), "model" (string), "usage" (a usage reader)`);
       }
-      agents[name] = { command: a.command, ...(a.args ? { args: a.args } : {}), ...(a.env ? { env: a.env } : {}), ...(a.model ? { model: a.model } : {}) };
+      const usage = parseAcpUsageConfig((a as { usage?: unknown }).usage);
+      if (typeof usage === "string") throw new UsageError(`--acp-config: agent "${name}": ${usage}`);
+      agents[name] = {
+        command: a.command,
+        ...(a.args ? { args: a.args } : {}),
+        ...(a.env ? { env: a.env } : {}),
+        ...(a.model ? { model: a.model } : {}),
+        ...(usage === undefined ? {} : { usage }),
+      };
     }
   }
   for (const def of defs ?? []) {
@@ -430,7 +440,15 @@ export async function runReviewCommand(argv: readonly string[], io: Io, entry: R
     const providers = pairs(args.providers, "--providers");
     const inputs: ConfigInputs = { models: {}, thinking: {}, providers: {} };
     for (const [role, list] of providers) inputs.providers![role] = list.split(",").map((p) => p.trim()).filter((p) => p !== "");
-    const acpAgents = readAcpAgents(args["acp-config"], args["acp-agent"]);
+    // R-7 step 4: agents from settings.json, the flags' of the same name over them.
+    let acpAgents: Record<string, AcpAgentConfig>;
+    try {
+      acpAgents = { ...(agentDir === undefined ? {} : acpAgentsFromSettings(settings!, agentDir, deps.env ?? process.env)), ...readAcpAgents(args["acp-config"], args["acp-agent"]) };
+    } catch (e) {
+      if (!(e instanceof ConfigError)) throw e;
+      io.stderr(`review-bot: configuration error: ${e.message}\n`);
+      return 1;
+    }
     let agentStep: AgentStep;
     let extraProviders: Parameters<typeof createModelRuntime>[0] = {};
     // F-7: the step loads exactly the listed packages into every session.

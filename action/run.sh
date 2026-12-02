@@ -456,6 +456,12 @@ case "$cmd" in
       [[ $repo_count -eq 1 ]] || fail "pr needs exactly one repository"
       need_pr "$RB_PR"; args+=(--pr "$RB_PR")
     fi
+    case "${RB_METRICS:-}" in
+      "" | false) ;;
+      # O-5 series in the store; a GitHub owner name cannot start with a dot (R-7 step 1).
+      true) args+=(--metrics-out "/store/.metrics/$name.prom") ;;
+      *) fail "metrics must be true or false" ;;
+    esac
     docker_args+=(-e GH_TOKEN -v "$store:/store")
     untrusted docker "${docker_args[@]}" "$image" "${args[@]}"
     ;;

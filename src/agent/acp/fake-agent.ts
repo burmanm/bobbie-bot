@@ -39,6 +39,8 @@ async function onRequest(method: string, params: Record<string, unknown>): Promi
       return { protocolVersion: 1, agentCapabilities: {}, authMethods: [], agentInfo: { name: "fake-agent", version: "9.9.9" } };
     case "session/new":
       if (scenario === "auth") throw { code: -32000, message: "Authentication required" };
+      // Like bob: no model over ACP (R-7 step 2).
+      if (scenario === "bob") return { sessionId: "s1" };
       return { sessionId: "s1", models: { currentModelId: "fake-model-1", availableModels: [] } };
     case "session/prompt": {
       const sessionId = params.sessionId as string;
@@ -50,6 +52,20 @@ async function onRequest(method: string, params: Record<string, unknown>): Promi
         return { stopReason: "cancelled" };
       }
       if (scenario === "deaf") return new Promise(() => {});
+      if (scenario === "bob") {
+        // Like bob (Q-21): no usage over ACP; the session's spend goes to its own SQLite store.
+        const db = process.env.FAKE_BOB_DB;
+        if (db !== undefined && prompts === 1) {
+          const { DatabaseSync } = await import("node:sqlite");
+          const conn = new DatabaseSync(db);
+          const env = JSON.stringify({ workspace: process.cwd(), model: { id: "premium-ide", provider: "" } });
+          conn.prepare("INSERT INTO tasks (id, env, costs) VALUES (?, ?, ?)").run("task-1", env, JSON.stringify({ cost: 0.289056, contextTokens: 17333 }));
+          conn.prepare("INSERT INTO messages (id, task_id, data) VALUES (?, ?, ?)").run("m1", "task-1", JSON.stringify({ role: "assistant", content: "secret text", _meta: { spend: { cost: 0.289056, contextTokens: 17333 } } }));
+          conn.close();
+        }
+        say(sessionId, '```json\n{"outputs": [{"tool": "report_note", "arguments": {"title": "bob", "severity": "low", "line": 1}}]}\n```');
+        return { stopReason: "end_turn" };
+      }
       if (scenario === "loop") {
         for (let i = 0; i < 20 && !cancelled; i++) {
           update(sessionId, { sessionUpdate: "tool_call", toolCallId: `t${i}`, title: "Read file", kind: "read", status: "completed" });

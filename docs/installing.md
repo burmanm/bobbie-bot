@@ -152,6 +152,7 @@ merged.
 | `reviewBot.roles.<role>.tools` | Changes to the role's read-only default, in pi's `defaultTools` syntax: `"+codemode"` enables codemode for that role, `"+<tool>"` a tool from a listed package, `"-<tool>"` removes one |
 | `reviewBot.codemode.models` | `true` lets codemode scripts call `models.*` (default `false`) |
 | `reviewBot.limits`, `skip`, `ci`, `authorization` | As in `.review/review-bot.yaml`, which can only narrow them |
+| `reviewBot.acpAgents` | ACP agents a role's `acp/<name>` model can name, as `--acp-config`'s `agents`: `command`, `args`, `env`, `model`, `usage`. `env` values must be `$NAME` references to the review step's environment (pass them with `provider-env`), so no key is written here; a `command` path without a leading `/` is relative to the agent directory. The action's `acp-config` replaces an agent of the same name |
 | `reviewBot.unverified` | `post` (default): an Important finding the verifier could neither confirm nor refute is a thread labelled unverified. `summary`: it is listed in the summary only and opens no thread (Q-8). Not settable in the YAML |
 
 `models.json` (optional) holds custom providers and endpoints, extra model
@@ -552,6 +553,33 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   Markdown is safe to post in an issue (H-51). The learn job will post it
   to its report issue (L-4); until then, post it by hand.
 
+### Prometheus series (R-7)
+
+`review-bot metrics` writes the O-5 series
+([10-metrics.md](plan/10-metrics.md#o-5--prometheus-series)) from the
+store alone, as an OpenMetrics text file: runs, steps, cost, tokens,
+findings by status, per-PR outcomes, missed findings, rounds and timings,
+labelled by repository and reviewer, never by PR, person or path.
+
+```bash
+node src/cli/main.ts metrics --store ~/review-store --out metrics/main.prom
+GH_TOKEN=$(gh auth token) node src/cli/main.ts harvest --store ~/review-store --repo o/r --metrics-out ~/review-store/.metrics/main.prom
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer%20$TOKEN" node src/cli/main.ts metrics --store ~/review-store --out m.prom --otlp https://prometheus.example/api/v1/otlp/v1/metrics --instance o/reports
+```
+
+- In the harvest workflows, set the variable `REVIEW_BOT_METRICS` to
+  `true`: the action writes `.metrics/<name>.prom` in the store after the
+  harvest, with that run's harvest-health gauges, and the workflow commits
+  it with the store. Anything that reads the reports repository can serve
+  or collect the file. With the gauges the file changes on every harvest.
+- The same store gives the same file; an unchanged file is not rewritten.
+- `--otlp` also pushes the series as OTLP/HTTP JSON, for example to
+  Prometheus started with `--web.enable-otlp-receiver`. https only (http
+  for localhost); credentials go in `OTEL_EXPORTER_OTLP_HEADERS`, never in
+  the URL. The workflows do not push: add the step and its secret yourself
+  if you want it. A failed push exits 1; the next export sends everything
+  again.
+
 ### The review console (R-8)
 
 `review-bot console` builds a read-only console of the store as static
@@ -949,7 +977,41 @@ in the action too:
   without GitHub tokens.
 - **Set the models to `acp/<name>`** in the `models` input.
 - **Leave the spend cap aside.** An agent that reports no cost is not
-  counted, so use the review step's time limit instead.
+  counted, so use the review step's time limit instead. For bob, add
+  `"usage": "bob"` to its definition: the record then carries bob's own
+  cost estimate per step, read from its store after the step, in its own
+  unit and never as billed dollars
+  ([running-dry-run.md](running-dry-run.md#using-an-acp-agent-instead-of-openrouter)).
+  The store lives under the agent's `HOME` in the review container, so
+  give it a `HOME` that lasts until the step ends.
+
+## A second reviewer: the security pass (R-7)
+
+`workflows/review-bot-security.yml` is the reference workflow with the
+reviewer's name fixed to `security`: its own check run
+`ai-review/security`, its own markers, run records and store, so its
+threads, rounds and outcomes never mix with the main reviewer's. It is
+generated from `review-bot.yml` (`node src/ci/reviewer-workflow.ts security`;
+any lower-case name works) and is off by default:
+
+1. Vendor it as `.github/workflows/review-bot-security.yml` and pin the
+   action as for the main workflow.
+2. Write `.review/reviewer-security.md` on the default branch: what this
+   reviewer looks for in this repository. Without it every run is skipped
+   as not onboarded for `ai-review/security`. The repository's other
+   knowledge still applies; the file says what this reviewer adds.
+3. Set the variable `REVIEW_BOT_SECURITY` to `true`.
+4. Optionally give it its own models, thinking, providers, agent
+   directory, spend cap or job limit: `REVIEW_BOT_SECURITY_MODELS`,
+   `_THINKING`, `_PROVIDERS`, `_AGENT_DIR`, `_MAX_COST_USD`,
+   `_TIMEOUT_MINUTES`. Unset, it uses the main reviewer's.
+
+The second reviewer sees the main reviewer's comments as anyone else's: it
+is told not to repeat them, and a Nit on a line the other already commented
+on is not posted. Its Important threads block merging through conversation
+resolution like the main reviewer's. Harvest it separately, with
+`--name security --workflow .github/workflows/review-bot-security.yml`
+(the harvest workflows' `REVIEW_BOT_NAME` and `REVIEW_BOT_REVIEW_WORKFLOW`).
 
 ## Central rules
 

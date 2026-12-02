@@ -101,7 +101,10 @@ import {
   type KnowledgeOverride,
   loadAreaReviews,
   loadKnowledge,
+  loadReviewerFocus,
   loadRules,
+  MAIN_REVIEWER,
+  reviewerFocusPath,
   type RulesInput,
 } from "./knowledge.ts";
 import { snapshotLookup } from "./lookup.ts";
@@ -486,6 +489,9 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         costUsd: result.usage.costUsd,
         costIsBilled: result.usage.costIsBilled,
         wallMs: result.usage.wallMs,
+        // R-7 step 2: ACP figures' sources and a post-processor's reading, numbers and ids only.
+        ...(result.usage.sources === undefined ? {} : { sources: result.usage.sources }),
+        ...(result.usage.agent === undefined ? {} : { agent: result.usage.agent }),
       },
       usageComplete: result.usage.usageComplete,
       rejectedCalls: result.rejectedCalls.map((r) => ({ tool: r.tool, reason: `${r.kind}: ${r.reason}` })),
@@ -601,9 +607,12 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
     round = prior.rounds + 1;
 
     // S-1 skip conditions (skip.ts); the deps-only one needs the diff and comes after it.
+    // R-7 step 3: a reviewer other than main reviews for the focus its own file gives.
+    const focus = loadReviewerFocus(knowledge, name);
     let skip: SkipDecision | undefined = skipBeforeDiff(pr, config.skip, {
       hasReviewMd: isOnboarded(knowledge),
       lastReviewedSha: prior.lastReviewedSha,
+      ...(name === MAIN_REVIEWER ? {} : { reviewer: { name, focusPath: reviewerFocusPath(name), hasFocus: focus !== undefined } }),
     });
 
     let sinceSha: string | undefined;
@@ -754,6 +763,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
 
     // ---- S-3 context ------------------------------------------------------
     const contextMd = buildContext({
+      reviewer: botId,
       pr,
       scope,
       ...(sinceSha === undefined ? {} : { sinceSha }),

@@ -177,6 +177,11 @@ review process's shared report envelope (`tool`, `toolVersion`, `repo`,
   flag is per step, totals can be given with and without such steps.
 - Served model per step is `responseModel ?? model`: pi sets `responseModel`
   only when the provider served a different ID from the one requested.
+- ACP steps (R-7 step 2) also say where their tokens, cost and model came
+  from (`usage.sources`: over ACP, configured, a usage post-processor, or
+  none), and, when the agent's definition names a post-processor, what it
+  read from the agent's own records (`usage.agent`): numbers and a model id
+  only, the cost in the agent's own unit and never billed.
 - Result: what was published (comment IDs), check-run conclusion.
 
 The record does not hold file contents: repo + SHAs are enough to re-fetch

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API, FakeHarvestGitHub, fakeFetch, findingRoot, reviewRecord, writeZip } from "../learn/testing.ts";
@@ -58,6 +58,34 @@ test("harvest through the CLI prints the report and exits 0", async () => {
     assert.deepEqual(report.repos[0]!.prs, [{ number: 3, state: "open", published: 1, changed: true }]);
     assert.match(c.err.join(""), /1 of 1 artifact\(s\), 1 new record\(s\)/);
     assert.ok(!c.err.join("").includes("ghs_test"));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("--metrics-out writes the O-5 series after the store write, with this run's harvest-health gauges (R-7 step 1)", async () => {
+  const root = await mkdtemp(join(tmpdir(), "harvest-cli-"));
+  try {
+    const gh = new FakeHarvestGitHub();
+    const fp = "e".repeat(64);
+    gh.runs.set(1, { id: 1, path: ".github/workflows/review-bot.yml", event: "pull_request_target" });
+    gh.artifacts.push({ id: 5, name: "review-bot-record-main-pr3-1-1", createdAt: "2026-11-20T10:00:00Z", runId: 1, zip: writeZip([{ name: "run-1/08-record.json", data: JSON.stringify(reviewRecord({ pr: 3, runId: "1", commentId: 31, fingerprint: fp })) }]) });
+    gh.pulls.set(3, { state: "open", author: "a" });
+    gh.threads.set(3, [{ comments: [findingRoot(31, "1", fp)] }]);
+    const c = io();
+    const out = join(root, "metrics", "main.prom");
+    const code = await runHarvestCommand(["--store", root, "--metrics-out", out], c.io, {
+      env: { GITHUB_TOKEN: "ghs_test", GITHUB_API_URL: API, GITHUB_REPOSITORY: "o/r" },
+      fetch: gh.fetch,
+      now: () => new Date("2026-12-01T00:00:00Z"),
+    });
+    assert.equal(code, 0, c.err.join(""));
+    JSON.parse(c.out.join(""));
+    const text = await readFile(out, "utf8");
+    assert.match(text, /^review_bot_runs_total\{repo="o\/r",reviewer="main",result="published"\} 1$/m);
+    assert.match(text, /^review_bot_prs_open\{repo="o\/r",reviewer="main"\} 1$/m);
+    assert.match(text, new RegExp(`^review_bot_harvest_last_success_timestamp_seconds\\{repo="o/r",reviewer="main"\\} ${Date.parse("2026-12-01T00:00:00Z") / 1000}$`, "m"));
+    assert.match(text, /^review_bot_harvest_errors\{repo="o\/r",reviewer="main"\} 0$/m);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

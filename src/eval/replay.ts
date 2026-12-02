@@ -31,6 +31,7 @@ import {
   type Script,
 } from "../agent/index.ts";
 import { type EvalCase, type EvalCaseInput, type EvalRun, evalRunFromRecord, type HistorySource, isFixtureSource, type PrSource } from "../core/index.ts";
+import { acpAgentsFromSettings } from "../pipeline/acp-agents.ts";
 import { agentDirStepOptions, loadAgentDir } from "../pipeline/agent-dir.ts";
 import { type AgentSettings, ConfigError, PIPELINE_ROLES } from "../pipeline/agent-settings.ts";
 import type { ConfigInputs } from "../pipeline/config.ts";
@@ -166,7 +167,9 @@ function agentFor(p: PreparedVariant, caseId: string): { agentStep: AgentStep; m
   } else {
     pi = createPiSdkAgentStep(withAgentDir);
   }
-  const acp = Object.keys(v.acpAgents).length > 0 ? { acp: createAcpAgentStep({ agents: v.acpAgents }) } : {};
+  // R-7 step 4: the agent directory's ACP agents, the variant's of the same name over them.
+  const agents = { ...(v.agentDir === undefined || p.settings === undefined ? {} : acpAgentsFromSettings(p.settings, v.agentDir, process.env)), ...v.acpAgents };
+  const acp = Object.keys(agents).length > 0 ? { acp: createAcpAgentStep({ agents }) } : {};
   return { agentStep: createRoutedAgentStep({ pi, ...acp }), models, extraProviders };
 }
 

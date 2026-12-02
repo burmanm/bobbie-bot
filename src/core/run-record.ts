@@ -16,6 +16,40 @@ export const RUN_RECORD_SCHEMA_VERSION = 1;
 export const STEP_OUTCOMES = ["ok", "timeout", "error", "truncated", "cancelled"] as const;
 export type StepOutcome = (typeof STEP_OUTCOMES)[number];
 
+/**
+ * Where a step's usage figures came from (R-7 step 2, A-6): the agent over
+ * ACP (or pi), the operator's configuration (a model set for the agent), an
+ * ACP usage post-processor that read the agent's own records, or nowhere.
+ */
+export const USAGE_SOURCES = ["acp", "configured", "post-processor", "none"] as const;
+export const UsageSources = Type.Object(
+  {
+    tokens: Type.Enum(USAGE_SOURCES),
+    cost: Type.Enum(USAGE_SOURCES),
+    model: Type.Enum(USAGE_SOURCES),
+  },
+  { additionalProperties: false },
+);
+export type UsageSources = Static<typeof UsageSources>;
+
+/**
+ * An ACP usage post-processor's figures (R-7 step 2, Q-21, Q-27). `cost` is
+ * in the agent's own `unit` and is an estimate: it is never added to
+ * `costUsd` or to dollar totals until the unit is known to be billed USD.
+ */
+export const AgentUsage = Type.Object(
+  {
+    reader: Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$" }),
+    status: Type.Enum(["ok", "missing", "unreadable", "no-session"] as const),
+    cost: Type.Optional(Type.Number({ minimum: 0 })),
+    unit: Type.Optional(Type.String({ pattern: "^[a-z][a-z0-9-]{0,39}$" })),
+    billed: Type.Literal(false),
+    contextTokens: Type.Optional(Type.Integer({ minimum: 0 })),
+  },
+  { additionalProperties: false },
+);
+export type AgentUsage = Static<typeof AgentUsage>;
+
 export const StepRecord = Type.Object({
   name: Type.String({ description: 'e.g. "review", "verify:<finding id>"' }),
   role: Type.Enum(["reviewer", "verifier", "learner"] as const),
@@ -41,6 +75,10 @@ export const StepRecord = Type.Object({
     costUsd: Type.Number({ minimum: 0 }),
     costIsBilled: Type.Boolean({ description: "false when any part is a catalog estimate" }),
     wallMs: Type.Integer({ minimum: 0 }),
+    /** ACP steps (R-7 step 2): where tokens, cost and model came from. */
+    sources: Type.Optional(UsageSources),
+    /** ACP steps with a usage post-processor: what it read from the agent's own records. */
+    agent: Type.Optional(AgentUsage),
   }),
   /** Aborted model calls report zero usage, so a timed-out step under-reports (A-6). */
   usageComplete: Type.Boolean(),

@@ -201,6 +201,27 @@ const AutoMergeSettings = Type.Object(
 export const UNVERIFIED_POLICIES = ["post", "summary"] as const;
 export type UnverifiedPolicy = (typeof UNVERIFIED_POLICIES)[number];
 
+/**
+ * ACP agents defined in settings.json (R-7 step 4, F-7): as `--acp-config`'s
+ * `agents`, except that `env` values are `$NAME` references to the review
+ * process's environment, resolved at run time, so no secret is written into
+ * the agent directory. A `command` with a slash that is not absolute is
+ * relative to the agent directory.
+ */
+export const ACP_AGENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const EnvReference = Type.String({ pattern: "^\\$[A-Za-z_][A-Za-z0-9_]*$" });
+export const AcpAgentSettings = Type.Object(
+  {
+    command: Type.String({ minLength: 1, maxLength: 4096 }),
+    args: Type.Optional(Type.Array(Type.String({ maxLength: 4096 }), { maxItems: 100 })),
+    env: Type.Optional(Type.Record(Type.String({ pattern: "^[A-Za-z_][A-Za-z0-9_]*$" }), EnvReference)),
+    model: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+    usage: Type.Optional(Type.Union([Type.String(), Type.Object({ from: Type.String(), db: Type.Optional(Type.String()) }, { additionalProperties: false })])),
+  },
+  { additionalProperties: false },
+);
+export type AcpAgentSettings = Static<typeof AcpAgentSettings>;
+
 /** The `reviewBot` key (F-7). */
 export const ReviewBotSettings = Type.Object(
   {
@@ -210,6 +231,8 @@ export const ReviewBotSettings = Type.Object(
     skip: Type.Optional(SkipSchema),
     ci: Type.Optional(CiSchema),
     authorization: Type.Optional(AuthorizationSchema),
+    /** ACP agents a role's `acp/<name>` model can name (R-7 step 4); `--acp-config` and `--acp-agent` override one of the same name. */
+    acpAgents: Type.Optional(Type.Record(Type.String({ pattern: ACP_AGENT_NAME_RE.source }), AcpAgentSettings)),
     /** Where an Important finding the verifier could neither confirm nor refute goes (S-5, Q-8): a labelled thread (default) or the summary only. */
     unverified: Type.Optional(Type.Enum(UNVERIFIED_POLICIES)),
     /** R-10: auto-merge verdicts. Extra never-eligible globs; the rules themselves live in the repositories (`automerge.yaml`). */
@@ -314,6 +337,9 @@ export function parseAgentSettings(text: string, file: string = SETTINGS_FILE): 
     } catch {
       throw new ConfigError(`${file} is invalid: /reviewBot/roles/${role}/model: must be "<provider>/<model id>[:<thinking>]"`);
     }
+  }
+  for (const name of Object.keys(reviewBot.acpAgents ?? {})) {
+    if (!ACP_AGENT_NAME_RE.test(name)) throw new ConfigError(`${file} is invalid: /reviewBot/acpAgents: invalid agent name ${JSON.stringify(name)}`);
   }
   const timeout = reviewBot.ci?.timeout;
   if (typeof timeout === "string" && parseDuration(timeout) === undefined) {

@@ -45,6 +45,8 @@ export interface ContextInput {
   comments: PrComment[];
   priorOpen: PriorFinding[];
   hasModcache: boolean;
+  /** `ai-review/<name>`: named in the focus section of a second reviewer (R-7 step 3). */
+  reviewer?: string;
 }
 
 const short = (sha: string) => sha.slice(0, 7);
@@ -141,6 +143,18 @@ export function buildContext(c: ContextInput): string {
   if (c.knowledge.review) out.push(knowledgeBlock(c.knowledge.review, areaFiles.length > 0 ? "all files" : undefined), "");
   for (const f of areaFiles) out.push(knowledgeBlock(f, `${f.path.slice(0, -"REVIEW.md".length)}**`), "");
   for (const f of c.knowledge.guidelines) out.push(knowledgeBlock(f), "");
+
+  if (c.knowledge.focus !== undefined) {
+    // R-7 step 3: a second reviewer; what it looks for is the repository's file, not this text.
+    out.push(
+      `## Your focus as \`${c.reviewer ?? "ai-review"}\``,
+      "",
+      `You are a second reviewer of this pull request, with its own check run. Report only problems within the focus below; the main review covers everything else, and its comments are among the existing comments. The repository's other knowledge above still applies.`,
+      "",
+      knowledgeBlock(c.knowledge.focus, "this reviewer"),
+      "",
+    );
+  }
 
   out.push("## Existing comments on this PR (untrusted)", "");
   const relevant = c.comments.filter((x) => x.body.trim() !== "");

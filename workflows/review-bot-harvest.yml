@@ -18,6 +18,8 @@
 #   REVIEW_BOT_HARVEST                   "off" stops the job (L-8 kill switch)
 #   REVIEW_BOT_HUMAN_LABEL               the label that hands a PR to people, for
 #                                        the metrics timings (default review/human)
+#   REVIEW_BOT_METRICS                   "true" also writes the Prometheus series
+#                                        to .metrics/<name>.prom in the store (O-5)
 #   REVIEW_BOT_NAME, REVIEW_BOT_IMAGE    as in review-bot.yml
 name: review-bot-harvest
 
@@ -80,6 +82,7 @@ jobs:
           since: ${{ inputs.since }}
           pr: ${{ github.event.pull_request.number }}
           human-label: ${{ vars.REVIEW_BOT_HUMAN_LABEL }}
+          metrics: ${{ vars.REVIEW_BOT_METRICS }}
           image: ${{ vars.REVIEW_BOT_IMAGE }}
       - name: Commit and push the store
         # Also after a partial harvest (exit 1): what was read is kept, and

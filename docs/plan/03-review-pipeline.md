@@ -149,6 +149,19 @@ would have needed to run is listed under "Not run" in the summary
 - *Later, eval-gated:* a mix of quick whole-change and deep risky-part
   reviewers. A separate **security pass** (RP layer 4) is another reviewer
   with its own check run `ai-review/security`.
+  As built (R-7 step 3): any second reviewer `ai-review/<name>` is the
+  reference workflow with the name fixed, generated as
+  `workflows/review-bot-<name>.yml` (`src/ci/reviewer-workflow.ts`; a test
+  keeps `review-bot-security.yml` equal to the generator's output). It runs
+  only when the variable `REVIEW_BOT_<NAME>` is `true`, and reads
+  `REVIEW_BOT_<NAME>_MODELS`, `_THINKING`, `_PROVIDERS`, `_AGENT_DIR`,
+  `_MAX_COST_USD` and `_TIMEOUT_MINUTES` before the main reviewer's. Its
+  focus is the repository's `.review/reviewer-<name>.md` from the base
+  branch, given to the reviewer after the other knowledge as "your focus";
+  without that file the run is skipped as not onboarded for that reviewer.
+  Check run, markers, prior state, records and store are its own; the main
+  reviewer's comments are someone else's to it ([Q-95](07-roadmap.md#open),
+  [Q-96](07-roadmap.md#open)).
 
 **Limits** (safety, not optimization): per-step timeout and turn cap,
 per-run spend cap (nested tool usage included), inactivity timeout. A

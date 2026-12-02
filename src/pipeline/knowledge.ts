@@ -58,6 +58,12 @@ export interface Knowledge {
   tree?: { root: string; source: "base" | "override" };
   /** Central rules (R-9), when the run was given a rules directory. */
   rules?: Rules;
+  /**
+   * A second reviewer's focus (R-7 step 3): `.review/reviewer-<name>.md`
+   * from the same tree as `REVIEW.md`, for `ai-review/<name>` other than
+   * `main`. Filled by `loadReviewerFocus`.
+   */
+  focus?: KnowledgeFile;
 }
 
 /** Central rules (R-9, D-20) as read for one run. */
@@ -251,10 +257,34 @@ export function loadAreaReviews(k: Knowledge, paths: readonly string[]): Knowled
   return k.areas;
 }
 
+/** The reviewer the default `REVIEW.md` alone configures; any other name needs a focus file (R-7 step 3). */
+export const MAIN_REVIEWER = "main";
+
+/** `.review/reviewer-<name>.md`: what a second reviewer, `ai-review/<name>`, looks for (R-7 step 3). */
+export function reviewerFocusPath(name: string): string {
+  return `.review/reviewer-${name}.md`;
+}
+
+/**
+ * The focus of reviewer `name` (R-7 step 3), read like `REVIEW.md`: from
+ * the base tree, or the override directory when one gave `REVIEW.md`.
+ * Nothing for `main`, whose focus is `REVIEW.md` itself.
+ */
+export function loadReviewerFocus(k: Knowledge, name: string): KnowledgeFile | undefined {
+  delete k.focus;
+  if (name === MAIN_REVIEWER || k.tree === undefined || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) return undefined;
+  const { root, source } = k.tree;
+  const rel = reviewerFocusPath(name);
+  const text = readInside(root, rel);
+  if (text === undefined) return undefined;
+  k.focus = file(rel, source, text, source === "override" ? resolve(root, rel) : undefined);
+  return k.focus;
+}
+
 /** The files the run loaded, for the run record (A-6). */
 export function knowledgeFileList(k: Knowledge): string[] {
   const rules = k.rules === undefined ? [] : [...k.rules.reviews, ...k.rules.guidelines, ...k.rules.guards, ...k.rules.automerge];
-  const all = [...rules, k.agents, k.review, ...k.areas, ...k.guidelines, k.botConfig, k.guards, k.automerge].filter((f): f is KnowledgeFile => f !== undefined);
+  const all = [...rules, k.agents, k.review, k.focus, ...k.areas, ...k.guidelines, k.botConfig, k.guards, k.automerge].filter((f): f is KnowledgeFile => f !== undefined);
   return all.map((f) =>
     f.source === "base" ? `base:${f.path}` : f.source === "rules" ? `${f.path}#sha256=${f.sha256.slice(0, 12)}` : `override:${f.origin}#sha256=${f.sha256.slice(0, 12)}`,
   );

@@ -37,6 +37,8 @@ import type {
 import { AcpConnection, AgentExitedError, AUTH_REQUIRED, INVALID_PARAMS, METHOD_NOT_FOUND, RESOURCE_NOT_FOUND, RpcError } from "./connection.ts";
 import { checkCall, describeOutputTools, extractCalls, OUTPUT_FORMAT, OUTPUT_TOOLS_ARE_NOT_TOOLS } from "./outputs.ts";
 import { stopReasonOf } from "../limits.ts";
+import type { AgentUsage, UsageSources } from "../../core/run-record.ts";
+import { type AcpUsageConfig, readAcpUsage } from "./usage.ts";
 
 /** The provider name that selects an ACP agent: model `acp/<agent name>`. */
 export const ACP_PROVIDER = "acp";
@@ -51,6 +53,11 @@ export interface AcpAgentConfig {
   env?: Record<string, string>;
   /** Model to select with `session/set_model`, when the agent offers model selection. */
   model?: string;
+  /**
+   * Usage post-processor (R-7 step 2): reads the agent's own records right
+   * after the step, for figures the agent did not report over ACP.
+   */
+  usage?: AcpUsageConfig;
 }
 
 export interface AcpAgentStepOptions {
@@ -214,6 +221,8 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
   let rounds = 0;
   let costReported = false;
   let usageRounds = 0;
+  /** Where the served model came from (R-7 step 2). */
+  let modelSource: "acp" | "configured" | "none" = "none";
   let roundText = "";
   let lastTool: string | undefined;
   let rejectionSeq = 0;
@@ -396,10 +405,12 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
     if (session === "stopped") return finishStopped();
     sessionId = session.sessionId;
     let modelId = session.models?.currentModelId;
+    if (modelId !== undefined) modelSource = "acp";
     if (agent.model !== undefined) {
       const set = await duringSetup(conn.request("session/set_model", { sessionId, modelId: agent.model }));
       if (set === "stopped") return finishStopped();
       modelId = agent.model;
+      modelSource = "configured";
     }
     result.servedModels = [modelId ?? `${ACP_PROVIDER}/${agentName}`];
 
@@ -482,11 +493,42 @@ async function runStep<T extends OutputTool>(request: AgentStepRequest<T>, optio
     // Complete only when the agent reported tokens for every round and a cost.
     result.usage.usageComplete = settled && stoppedBy === undefined && rounds > 0 && usageRounds === rounds && costReported;
     await conn?.close();
+    if (conn !== undefined) await postProcessUsage();
     // Removes the links only; rm never follows them into the roots.
     rmSync(ws, { recursive: true, force: true });
   }
   if (stoppedBy !== undefined) return finishStopped();
   return finish();
+
+  /**
+   * R-7 step 2: the agent has exited; fill from its own records what it did
+   * not report over ACP, and say where each figure came from. A reported
+   * figure is never replaced, and the agent's cost stays in its own unit,
+   * outside `costUsd` (Q-27), so the step's usage stays incomplete.
+   */
+  async function postProcessUsage(): Promise<void> {
+    const sources: UsageSources = {
+      tokens: usageRounds > 0 ? "acp" : "none",
+      cost: costReported ? "acp" : "none",
+      model: modelSource,
+    };
+    if (agent.usage !== undefined && (!costReported || modelSource === "none")) {
+      const reading = await readAcpUsage(agent.usage, ws, agentEnv(agent.env));
+      const recorded: AgentUsage = { reader: agent.usage.from, status: reading.status, billed: false };
+      if (!costReported && reading.cost !== undefined && reading.unit !== undefined) {
+        recorded.cost = reading.cost;
+        recorded.unit = reading.unit;
+        sources.cost = "post-processor";
+      }
+      if (reading.contextTokens !== undefined) recorded.contextTokens = reading.contextTokens;
+      if (modelSource === "none" && reading.model !== undefined) {
+        result.servedModels = [reading.model];
+        sources.model = "post-processor";
+      }
+      result.usage.agent = recorded;
+    }
+    result.usage.sources = sources;
+  }
 
   function finishStopped(): AgentStepResult<T> {
     result.stoppedBy = stoppedBy!;

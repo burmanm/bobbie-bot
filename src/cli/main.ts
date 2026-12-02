@@ -13,6 +13,8 @@
  *                                           outcomes into the store (A-7)
  *   review-bot report --store <dir>         the Loop A report from the
  *                                           store alone (E-3)
+ *   review-bot metrics --store <dir>        the O-5 series as OpenMetrics
+ *                                           text, optionally OTLP (O-2)
  *   review-bot console --store --out        the review console: static
  *                                           pages from the store (R-8)
  *   review-bot learn report|draft|validate|propose|publish|checks
@@ -20,6 +22,8 @@
  *                                           drafts, replay, report issue
  *   review-bot eval --corpus <file> ...     replay an eval corpus per
  *                                           variant, offline metrics (E-4)
+ *   review-bot compare <a.json> <b.json>    an independent review against
+ *                                           the bot's (L-7)
  *
  * A dry run reads the PR (GitHub read-only through `gh`, or a fixture), runs
  * the pipeline, and prints the would-be review instead of posting it. A live
@@ -39,6 +43,8 @@ import { HARVEST_USAGE, runHarvestCommand } from "./harvest.ts";
 import { LAUNCH_USAGE, runLaunch } from "./launch.ts";
 import { LEARN_USAGE, runLearnCommand } from "./learn.ts";
 import { LEARN_CHECKS_USAGE } from "./learn-checks.ts";
+import { COMPARE_USAGE, runCompareCommand } from "./compare.ts";
+import { METRICS_USAGE, runMetricsCommand } from "./metrics.ts";
 import { REPORT_USAGE, runReportCommand } from "./report.ts";
 import { CONSOLE_USAGE, runConsoleCommand } from "./console.ts";
 import { type Io, type LiveDeps, REVIEW_OPTIONS_USAGE, runReviewCommand } from "./review.ts";
@@ -61,9 +67,11 @@ ${LAUNCH_USAGE}
 ${SETUP_USAGE}
 ${HARVEST_USAGE}
 ${REPORT_USAGE}
+${METRICS_USAGE}
 ${CONSOLE_USAGE}
 ${LEARN_USAGE}${LEARN_CHECKS_USAGE}
 ${EVAL_USAGE}
+${COMPARE_USAGE}
 ${CI_USAGE}`;
 
 const processIo: Io = {
@@ -80,6 +88,8 @@ export async function main(argv: string[], io: Io = processIo, deps: LiveDeps = 
   if ((CI_COMMANDS as readonly string[]).includes(command)) return runCi(command as CiCommand, rest, io);
   if (command === "harvest") return runHarvestCommand(rest, io);
   if (command === "report") return runReportCommand(rest, io);
+  if (command === "metrics") return runMetricsCommand(rest, io);
+  if (command === "compare") return runCompareCommand(rest, io);
   if (command === "console") return runConsoleCommand(rest, io);
   if (command === "learn") {
     // validate replays PRs through the pipeline, checks reads trees with git: the same git guard as eval (C-3a).

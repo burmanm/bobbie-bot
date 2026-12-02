@@ -349,6 +349,70 @@ census reports it once there are.
   `usageComplete: false`, and nothing but the parsed numbers reaches the
   record. Where bob keeps them is in Q-21.
 
+  As built (R-7 step 2, `src/agent/acp/usage.ts`): the ACP agent
+  definition's `"usage": "bob"` names the post-processor. After the
+  session ends it reads bob's `tasks` row whose `env.workspace` is the
+  step's working directory (falling back to the `messages`' spends), with
+  `node:sqlite`, read-only, and records `usage.agent` (status, cost in
+  `bob-cost`, `billed: false`, largest `contextTokens`) and
+  `usage.sources` (tokens, cost, model: `acp`, `configured`,
+  `post-processor` or `none`). bob's model id fills the served model only
+  when ACP named none. The shape was confirmed on this machine's bob store
+  from earlier bot runs (cost = sum of message spends, `contextTokens` the
+  largest context), so the two paid dry runs were not needed
+  ([Q-93](#open), [Q-94](#open)).
+
+Each item that changes reviews is built off by default; turning it on is
+the eval-gated part, and needs a real corpus (R-3's status). In order, each
+step one change that passes typecheck and tests:
+
+| # | Step | Done when |
+|---|---|---|
+| 1 | Metrics export: the O-5 series from the store as an OpenMetrics text file (`review-bot metrics`, `harvest --metrics-out`), and an OTLP/HTTP push ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected) point 4, [O-5](10-metrics.md#o-5--prometheus-series), Q-26) | The same store gives the same bytes; every family has a test; a store with 2 models and 2 method hashes stays within O-5's budget; a fake receiver gets the OTLP request, and a failure leaves the store as it was |
+| 2 | ACP usage post-processor, bob first ([A-6](02-architecture.md#a-6--run-record), Q-21, Q-27) | A bob database the test creates gives the step's cost and model; a missing or unreadable one leaves `usageComplete: false`; figures the agent reported over ACP are never replaced; only numbers and model ids reach the record |
+| 3 | Security pass: a second named reviewer with its own check run, off by default (RP layer 4, [S-4](03-review-pipeline.md#s-4--review)) | Two reviewers on one PR keep apart checks, markers, threads, records and stores; the second one's focus comes from configuration, not from code |
+| 4 | ACP agents as a pi provider package ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) | Built, or the reason pi 1.5.2 does not allow it recorded |
+| 5 | Import and diff of independently produced reviews ([L-7](04-learning-loop.md#l-7--teaching-and-interviewing-outside-the-bot)) | A review in GitHub payload shape, from elsewhere, is diffed mechanically against a replay's captured review |
+| 6 | Other offline items: preparation steps for other languages | Skipped; see below |
+
+Steps 1 to 5 implemented 2026-12-02 (branch `claude/r7-scale-out`), tested
+offline with fakes, fixture databases and the scripted model; nothing ran
+against GitHub, a metrics receiver or a real model. Step 1: `review-bot
+metrics` and `harvest --metrics-out` write O-5's series as an OpenMetrics
+file from the store, and `--otlp` pushes them
+([O-5 "As built"](10-metrics.md#as-built-r-7-step-1), Q-26, Q-90 to Q-92).
+Step 2: an ACP agent definition can name a usage post-processor; bob's is
+built and reads its SQLite store read-only after each step, recording its
+cost as an estimate in its own unit (Q-93, Q-94). Step 3: a second
+reviewer, `ai-review/security`, is a generated copy of the reference
+workflow, off by default, whose focus is the repository's
+`.review/reviewer-security.md` ([S-4](03-review-pipeline.md#s-4--review),
+Q-95, Q-96). Step 4: ACP agents are configured in `settings.json`
+(`reviewBot.acpAgents`), but not as a pi provider package, which pi 1.5.2
+cannot host (Q-97). Step 5: `review-bot compare` diffs an independent
+review against the bot's
+([L-7](04-learning-loop.md#l-7--teaching-and-interviewing-outside-the-bot),
+Q-98).
+
+Skipped, and why:
+
+- **Preparation steps for TypeScript, Java and Python.** Each runs a
+  package manager on manifests the PR controls, in a job with network.
+  Go's step was hardened and probed against the real `go`; the others
+  each have a way to run code that a fake cannot show is closed: npm reads
+  the PR's `.npmrc` (`git`, `script-shell`) and fetches git dependencies,
+  pip builds source distributions to read their metadata, and Maven and
+  Gradle run the build's plugins and scripts. Each needs probing with the
+  real tool and a C-4 review before it is built.
+- **Reviewer mix and specialists**, **cost work** (R-D's techniques) and
+  **integrations** (issue tracker, chat): choosing them is the eval-gated
+  part, and needs R-3's real corpus and cost distribution, which do not
+  exist yet.
+- **Turning on** the security pass or an OTLP push anywhere: owner
+  decisions, and the eval gate for the security pass needs the corpus.
+- The two paid bob dry runs: bob's database shape was confirmed read-only
+  from earlier runs' records on this machine, so they were not needed.
+
 ## R-8 — Review console
 
 Proposed 2026-12-01. A central, read-only view of what the store already
@@ -692,11 +756,11 @@ until the owner decides otherwise.
 | Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
 | Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
-| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends |
+| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends. Since R-7 step 2 the bot reads this store after each ACP step whose definition says `"usage": "bob"` (Q-93, Q-94) |
 | Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
 | Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it. **As built (R-8):** static pages, an artifact by default and GitHub Pages on opt-in (Q-81); no editing (Q-82) |
-| Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
+| Q-26 | Which delivery does the metrics export ([O-5](10-metrics.md#o-5--prometheus-series)) use first: OTLP push to Prometheus' OTLP receiver, a Pushgateway, or an OpenMetrics text file in the store? | Built 2026-12-02 (R-7 step 1): the text file (`review-bot metrics`, `harvest --metrics-out`, the action's `metrics` input) and an OTLP/HTTP JSON push from `review-bot metrics --otlp`; no Pushgateway. The text file: no credential and no egress, a pure function of the store that tests can pin, and the same series any push sends; something that already reads the reports repository serves or collects it. OTLP next, as O-2 point 4 plans, where an owner runs a receiver with `--web.enable-otlp-receiver`. A Pushgateway only where one already exists |
 | Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? | Default until answered: recorded as an estimate in its own unit, never added to dollar totals as billed |
 | Q-28 | How close must a finding be to count? The eval's hit and production's missed finding use different rules | **As built:** an eval hit needs line overlap with the expected issue, no tolerance ([E-3](05-evaluation.md#e-3--metrics)); a human thread is not "missed" when a bot finding is on the same file within 3 lines, compared at the comment's original lines ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-29 | Does a partial eval run (deadline reached, a step not run) count? | **As built:** as failed: it hits nothing but counts in every denominator and in cost ([E-3](05-evaluation.md#e-3--metrics)) |
@@ -753,3 +817,12 @@ until the owner decides otherwise.
 | Q-80 | What may the console's pages do (R-8, H-51)? | **As built:** plain HTML with inline style only: no script (so no sorting, filtering or search), no image, no form, and a Content-Security-Policy that forbids everything else. Every string is escaped; the only links are between the console's own pages, built from the checked repository name and PR number. There is no link to GitHub at all, not even to a PR or thread built from checked parts as the learn report has: a reader copies `owner/name` and the PR number. Every number of the report is also listed raw under "All numbers" (`data-field` = its JSON path), so none is lost to formatting |
 | Q-81 | How is the console published, and how is a private store kept private (R-8, C-7)? | **As built:** the reports repository's workflow builds it after each harvest and by hand, and keeps it as an artifact for 14 days, readable by whoever can read that repository's Actions. GitHub Pages is off by default; `REVIEW_BOT_CONSOLE_PAGES=public` publishes it only while the repository is public, `=private` only while it is private, as the owner's statement that its Pages site is access-controlled (GitHub Enterprise Cloud). The workflow cannot check the site's visibility itself. No other host is supported |
 | Q-82 | Can rules be edited from the console (R-8, R-9 "the console edits a rule by opening a PR")? | **As built:** no. A static site cannot open a PR without a token in the browser or a server holding one, and either would be a write path outside the reviewed workflow. Rules change by a PR to the rules repository written by a person; the console only shows them. A served console (Q-25) could add an editor that opens PRs with the person's own GitHub login |
+| Q-90 | Where do the harvest-health gauges come from, with no clock in the store ([O-5](10-metrics.md#as-built-r-7-step-1))? | **As built:** only from `harvest --metrics-out`, from that run's own times; `review-bot metrics` alone writes none. With them the file changes on every harvest, so the reports repository gets a commit per harvest. "Last success" is written only when this run succeeded, since the store keeps no earlier one |
+| Q-91 | How exact is the OpenMetrics file to O-5's counts? | **As built:** `status` has 8 values (24 with `tag`, O-5 says 27); per-run series count gate records too; no timestamps and no `_created` samples, so a scraper's time is the sample time and Prometheus cannot tell a rewrite from a reset ([O-5](10-metrics.md#as-built-r-7-step-1)) |
+| Q-92 | Should the harvest workflow push OTLP, not only write the file? | **As built:** no. The push is `review-bot metrics --otlp` (https only, headers from `OTEL_EXPORTER_OTLP_HEADERS`); the action and workflows only write the file, so no receiver credential enters a workflow until an owner adds one ([O-2](10-metrics.md#o-2--how-the-numbers-are-collected) point 4) |
+| Q-93 | Once bob's records are read, is the step's usage complete, and does its cost count anywhere? | **As built:** no. The cost stays in `usage.agent` in bob's own unit (`bob-cost`), `billed: false`; `costUsd` stays 0 and `usageComplete` false, so reports, metrics and the spend cap ignore it until Q-27 says the unit is billed USD. `contextTokens` (the largest context) is recorded beside it, not as input tokens ([R-7](#r-7--scale-out-each-item-eval-gated) step 2) |
+| Q-94 | When does the usage post-processor run, and which records are the step's? | **As built:** after every ACP step whose definition names one, unless the agent reported both a cost and a model over ACP; the step's session is every `tasks` row whose `env.workspace` is that step's own `acp-workspace-*` directory, so concurrent sessions do not mix. Whether a CI container's `HOME` keeps bob's store until the step ends is still Q-21's open part |
+| Q-95 | How is a second reviewer, such as the security pass, configured ([S-4](03-review-pipeline.md#s-4--review))? | **As built:** a generated copy of the reference workflow per name, off unless `REVIEW_BOT_<NAME>` is `true`, with its own variables for models, thinking, providers, agent directory, spend cap and job limit falling back to the main ones. Its focus is the repository's `.review/reviewer-<name>.md` only, not the central rules or the agent directory; without the file the run is skipped as not onboarded. The harvest workflows are not generated: a second harvest run per reviewer |
+| Q-96 | Should a second reviewer leave alone what the main reviewer already raised? | **As built:** the main reviewer's comments are someone else's to it: the context says not to repeat them, and only the Nit line rule is mechanical (H-54), so an Important finding the main reviewer also raised can be posted twice, once per check |
+| Q-97 | Can ACP agents be a pi provider package, configured in `settings.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi))? | **As built:** not as a provider: pi 1.5.2's `streamSimple` gets no read roots and never sees an ACP agent's own tools, so the agent could not be confined (C-3a). They are defined in `reviewBot.acpAgents` in `settings.json` instead, `env` only as `$NAME` references, and run through the bot's ACP step. Revisit if pi's provider API gains a working directory and a tool hook |
+| Q-98 | What does the comparison with an independent review compare ([L-7](04-learning-loop.md#l-7--teaching-and-interviewing-outside-the-bot))? | **As built:** inline comments only, matched by file and overlapping lines (no tolerance unless `--tolerance` is given, like the eval's hit), one to one, the same tag first; summaries, replies and summary-only Pre-existing items are not compared, and a comment whose first word is not a tag is `untagged` |
