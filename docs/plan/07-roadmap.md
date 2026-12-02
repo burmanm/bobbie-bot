@@ -373,7 +373,45 @@ step one change that passes typecheck and tests:
 | 3 | Security pass: a second named reviewer with its own check run, off by default (RP layer 4, [S-4](03-review-pipeline.md#s-4--review)) | Two reviewers on one PR keep apart checks, markers, threads, records and stores; the second one's focus comes from configuration, not from code |
 | 4 | ACP agents as a pi provider package ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) | Built, or the reason pi 1.5.2 does not allow it recorded |
 | 5 | Import and diff of independently produced reviews ([L-7](04-learning-loop.md#l-7--teaching-and-interviewing-outside-the-bot)) | A review in GitHub payload shape, from elsewhere, is diffed mechanically against a replay's captured review |
-| 6 | Other offline items: preparation steps for other languages | Each preparation step has a test without network; what needs eval data is recorded as skipped |
+| 6 | Other offline items: preparation steps for other languages | Skipped; see below |
+
+Steps 1 to 5 implemented 2026-12-02 (branch `claude/r7-scale-out`), tested
+offline with fakes, fixture databases and the scripted model; nothing ran
+against GitHub, a metrics receiver or a real model. Step 1: `review-bot
+metrics` and `harvest --metrics-out` write O-5's series as an OpenMetrics
+file from the store, and `--otlp` pushes them
+([O-5 "As built"](10-metrics.md#as-built-r-7-step-1), Q-26, Q-90 to Q-92).
+Step 2: an ACP agent definition can name a usage post-processor; bob's is
+built and reads its SQLite store read-only after each step, recording its
+cost as an estimate in its own unit (Q-93, Q-94). Step 3: a second
+reviewer, `ai-review/security`, is a generated copy of the reference
+workflow, off by default, whose focus is the repository's
+`.review/reviewer-security.md` ([S-4](03-review-pipeline.md#s-4--review),
+Q-95, Q-96). Step 4: ACP agents are configured in `settings.json`
+(`reviewBot.acpAgents`), but not as a pi provider package, which pi 1.5.2
+cannot host (Q-97). Step 5: `review-bot compare` diffs an independent
+review against the bot's
+([L-7](04-learning-loop.md#l-7--teaching-and-interviewing-outside-the-bot),
+Q-98).
+
+Skipped, and why:
+
+- **Preparation steps for TypeScript, Java and Python.** Each runs a
+  package manager on manifests the PR controls, in a job with network.
+  Go's step was hardened and probed against the real `go`; the others
+  each have a way to run code that a fake cannot show is closed: npm reads
+  the PR's `.npmrc` (`git`, `script-shell`) and fetches git dependencies,
+  pip builds source distributions to read their metadata, and Maven and
+  Gradle run the build's plugins and scripts. Each needs probing with the
+  real tool and a C-4 review before it is built.
+- **Reviewer mix and specialists**, **cost work** (R-D's techniques) and
+  **integrations** (issue tracker, chat): choosing them is the eval-gated
+  part, and needs R-3's real corpus and cost distribution, which do not
+  exist yet.
+- **Turning on** the security pass or an OTLP push anywhere: owner
+  decisions, and the eval gate for the security pass needs the corpus.
+- The two paid bob dry runs: bob's database shape was confirmed read-only
+  from earlier runs' records on this machine, so they were not needed.
 
 ## R-8 — Review console
 
@@ -684,7 +722,7 @@ until the owner decides otherwise.
 | Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
 | Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
 | Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
-| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends |
+| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. Still open: the unit of `cost` (Q-27) and whether a CI container's `HOME` keeps the store until the step ends. Since R-7 step 2 the bot reads this store after each ACP step whose definition says `"usage": "bob"` (Q-93, Q-94) |
 | Q-23 | Who approves and merges an eligible PR ([R-10](#r-10--auto-merge-rules))? | review-process's state workflow, through GitHub auto-merge. The bot only publishes a verdict, so P-8 and D-10 stand |
 | Q-24 | What must a rule's shadow period show before the rule may act? | Decided per rule from R-3 data. At minimum, enough PRs that would have merged, none of which people later changed or reverted, and no missed findings on them |
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? | Static first; a served application only if access control or editing needs it |
