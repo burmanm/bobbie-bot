@@ -93,6 +93,9 @@ completes its check and leaves a record.
 
 ## R-3 — Measurement
 
+The harvest job, its store and its reports move to a separate project
+([Q-99](#open-questions), decided 2026-12-11); the eval stays.
+
 - Harvest job and store ([A-7](02-architecture.md#a-7--store)); outcomes
   from reply prefixes ([L-2](04-learning-loop.md#l-2--signals)).
 - Eval set: known-bad and known-clean PRs
@@ -360,7 +363,7 @@ census reports it once there are.
   when ACP named none. The shape was confirmed on this machine's bob store
   from earlier bot runs (cost = sum of message spends, `contextTokens` the
   largest context), so the two paid dry runs were not needed
-  ([Q-93](#open-questions), [Q-94](#open)).
+  ([Q-93](#open-questions), [Q-94](#open-questions)).
 
 Each item that changes reviews is built off by default; turning it on is
 the eval-gated part, and needs a real corpus (R-3's status). In order, each
@@ -414,6 +417,9 @@ Skipped, and why:
   from earlier runs' records on this machine, so they were not needed.
 
 ## R-8 — Review console
+
+Moves to the harvest project with the store it shows
+([Q-99](#open-questions), decided 2026-12-11).
 
 Proposed 2026-12-01. A central, read-only view of what the store already
 holds: per organization and repository, runs, cost, findings and outcomes,
@@ -740,7 +746,11 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-14 | A PR's `.gitignore` hiding files from the reviewer's search | Never allowed. No file in the PR changes what the reviewer can see or how the bot behaves; the search tools ignore the snapshot's ignore files, and a PR's changes to such files are reviewed like any other change ([C-3](06-ci-and-security.md#c-3--trust-model)) |
 | Q-15 | How the extension is loaded | Both: the package is loaded by path for `/review-bot`, in CI and interactively, and the command passes the extension to each role session in-process |
 | Q-16 | Cost of timed-out steps | Mark the step `usageComplete: false` and report how many there were; no estimate. Totals can be reported with and without such steps if needed ([A-6](02-architecture.md#a-6--run-record)) |
+| Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? (decided 2026-12-11) | No gap to raise: the review process does not move forward while CI fails. CI must pass before the LLM review, so the PR never reaches `review/human`, the process's last step. `ci.onFailure: skip` stays the default ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)) |
+| Q-18 | Which event is the "human-approval request" for timings? (decided 2026-12-11) | The first `review/human` label only (its name configurable). A review request to a person before it is not the hand-over: the timings are there to find bottlenecks between the process's steps. Built 2026-12-11: the fallback to the first review request is gone ([O-1](10-metrics.md#o-1--what-is-measured)) |
+| Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? (decided 2026-12-11) | The harvest job, with its own definitions. This project does not depend on review-process's tools, which may have their own ([O-3](10-metrics.md#o-3--relation-to-review-metrics)). The harvest job itself moves out (Q-99) |
 | Q-20 | Where the bot's settings live (decided 2026-11-22) | The `reviewBot` key of the agent directory's `settings.json`: pi keeps and exposes unknown keys ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
+| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? (decided 2026-12-11) | As built: not in its log but in its SQLite store `~/.bob/db/bob.db`: table `tasks`, one row per ACP session, `env.workspace` the session's working directory, `costs` `{cost, contextTokens}`; no input/output token split; `cost` taken as US dollars and never billed (Q-27). The bot reads it after each ACP step whose definition says `"usage": "bob"` (Q-93, Q-94). Whether a CI container's `HOME` keeps the store until the step ends is left open. Not locked down further: revisit if the agents in use, or how they keep records, change |
 | Q-22 | May knowledge come from an organization rules repository as well as the reviewed repository? (decided 2026-12-01) | Yes. A rules repository per organization, changed only by a merged PR; the console edits rules by opening PRs there and stores none itself. Read at a SHA recorded in the run record. P-10 and D-6 amended, D-20 added ([R-9](#r-9--central-rules)) |
 | Q-25 | Is the console a static site built from the reports repository, or a served application ([R-8](#r-8--review-console))? (decided 2026-12-11) | Static in this project; a served, dynamic console will be a project of its own. As built (R-8): static pages, an artifact by default and GitHub Pages on opt-in (Q-81); no editing (Q-82) |
 | Q-27 | Is bob's `cost` in `bob.db` US dollars, and is it what IBM bills? (decided 2026-12-02) | Take it as US dollars. bob bills in its own credits, and its billing says nothing more, so the figure is an estimate and never marked billed. It becomes the step's `costUsd`, so it counts toward the run's spend cap and dollar totals; the record keeps it in `usage.agent` too, with `unit: "usd"` and `billed: false` |
@@ -753,6 +763,9 @@ started before R-3 data shows the need ([P-9](README.md#principles)).
 | Q-48 | Which `REVIEW.md` lines may the learn job call prune candidates ([L-6](04-learning-loop.md#l-6--pruning)), and over what window? (decided 2026-12-11) | As built, because it is a report only: list items not cited by any published finding in the last 90 days of data (`--prune-days`), outside the sections that prevent or frame findings, and none while the store's runs are shorter than the window. No line is ever removed for being uncited: a rule on a critical path can go untouched for a year and still matter to the rare PR that changes it. People review the candidates and remove lines themselves |
 | Q-75 | Which files make a PR never eligible (R-10)? (decided 2026-12-11) | `.github/**` (workflows, actions, `CODEOWNERS` there), `.review/**` (bot settings, guards, rules, vendored guidelines), any `REVIEW.md`, `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md` or `CODEOWNERS`, the agent directory's path when the review is told it, the operator's extra globs (`reviewBot.autoMerge.neverEligible`), and on the rules repository `org/` and `repos/`. Matched against new and old names. Not `.pi/**` (removed 2026-12-11): the bot never loads a PR's `.pi/` ([C-3](06-ci-and-security.md#c-3--trust-model)), so it is the developers' own pi configuration, which the bot neither reads nor ties its rules to |
 | Q-93 | Once bob's records are read, is the step's usage complete, and does its cost count anywhere? (decided 2026-12-03) | As built, and done: bob gives nothing more. Its cost is the step's `costUsd` (Q-27, `costIsBilled: false`) and counts toward the run's spend cap, reports and dollar totals; `usageComplete` stays false because bob gives no token counts, so the OpenMetrics cost series, which counts only complete steps, leaves it out. `contextTokens` (the largest context) is recorded beside it, not as input tokens ([R-7](#r-7--scale-out-each-item-eval-gated) step 2) |
+| Q-94 | When does the usage post-processor run, and which records are the step's? (decided 2026-12-11) | **As built:** after every ACP step whose definition names one, unless the agent reported both a cost and a model over ACP; the step's session is every `tasks` row whose `env.workspace` is that step's own `acp-workspace-*` directory, so concurrent sessions do not mix. Whether a CI container's `HOME` keeps bob's store until the step ends is left open (Q-21). Not locked down further: revisit if the agents in use, or how they keep records, change |
+| Q-97 | Can ACP agents be a pi provider package, configured in `settings.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi))? (decided 2026-12-11) | **As built:** not as a provider: pi 1.5.2's `streamSimple` gets no read roots and never sees an ACP agent's own tools, so the agent could not be confined (C-3a). They are defined in `reviewBot.acpAgents` in `settings.json` instead, `env` only as `$NAME` references, and run through the bot's ACP step. Revisit if pi's provider API gains a working directory and a tool hook. Not locked down further: revisit if the agents in use, or how they keep records, change |
+| Q-99 | Is harvesting part of review-bot? (decided 2026-12-11) | No. review-bot publishes what is needed (its run records, its check and its comments) and may provide tools to fetch them. Harvesting and everything that runs it (schedules, workflows, storage, reports, the metrics export, the console and their infrastructure) goes to a separate project with a dynamic UI, storage and metric pull jobs, so review-bot stays a standalone reviewer. Weekly reports alone are not enough: a dynamic dashboard over current data is wanted, weekly reports at most one view of it. The design here (R-3's harvest, [R-8](#r-8--review-console), [10-metrics.md](10-metrics.md), [A-7](02-architecture.md#a-7--store)) stays until that project takes it over, as a change of its own, which amends Q-3, D-13 and D-17. Open questions on harvest, metrics and the console are answered there (Q-100) |
 | — | Built-in review guidance | None; knowledge comes from the repository ([A-5](02-architecture.md#a-5--knowledge-sources)) |
 | — | Approval flow (state labels, human review requests) | Lives in review-process, not in the bot ([I-1](09-process-integration.md#i-1--what-lives-where)) |
 
@@ -765,15 +778,13 @@ until the owner decides otherwise.
 
 Grouped by topic, so each group can be answered on its own.
 
-#### review-process and review-metrics
+#### Boundary with the harvest project
 
-Where the bot meets the process and metrics repositories ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there), [O-3](10-metrics.md#o-3--relation-to-review-metrics)).
+What stays in review-bot once harvesting moves out ([Q-99](#open-questions)).
 
 | ID | Question | Leaning |
 |---|---|---|
-| Q-17 | When CI fails and the bot's check completes *skipped*, how does the review-process state workflow keep the PR away from people? | Raise in review-process ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)); `ci.onFailure: skip` by default until it is settled |
-| Q-18 | Which event is the "human-approval request" for timings? | First `review/human` label, falling back to the first review request to a person; configurable until review-process defines it ([O-1](10-metrics.md#o-1--what-is-measured)) |
-| Q-19 | Should pure process timings be computed by the harvest job or read from `review-metrics`? | Harvest computes them with `review-metrics`'s definitions; switch to reading them if `review-metrics` publishes per-PR records ([O-3](10-metrics.md#o-3--relation-to-review-metrics)) |
+| Q-100 | What does review-bot keep, and what do its own features read, once harvesting moves out? The learn job (R-5, R-6) clusters outcomes from the harvested store, and R-10's shadow period (Q-24, Q-77) is judged on what followed a verdict, both harvest data | Keep publishing the run record as today (Q-3) and offer the fetch tools as commands of review-bot; the learn job reads outcomes from wherever the harvest project keeps them, through a documented format (the shared report envelope), so review-bot depends on the format, not on the project. To settle before the move |
 
 #### Review pipeline
 
@@ -787,16 +798,6 @@ Rounds, re-checks and reconciling with earlier comments ([S-1](03-review-pipelin
 | Q-95 | How is a second reviewer, such as the security pass, configured ([S-4](03-review-pipeline.md#s-4--review))? | **As built:** a generated copy of the reference workflow per name, off unless `REVIEW_BOT_<NAME>` is `true`, with its own variables for models, thinking, providers, agent directory, spend cap and job limit falling back to the main ones. Its focus is the repository's `.review/reviewer-<name>.md` only, not the central rules or the agent directory; without the file the run is skipped as not onboarded. The harvest workflows are not generated: a second harvest run per reviewer |
 | Q-96 | Should a second reviewer leave alone what the main reviewer already raised? | **As built:** the main reviewer's comments are someone else's to it: the context says not to repeat them, and only the Nit line rule is mechanical (H-54), so an Important finding the main reviewer also raised can be posted twice, once per check |
 
-#### ACP agents and usage
-
-Agents run over ACP, such as bob, and what they cost ([R-7](#r-7--scale-out-each-item-eval-gated) step 2).
-
-| ID | Question | Leaning |
-|---|---|---|
-| Q-21 | Where does an ACP agent without ACP usage reports (bob) record its tokens and cost: which log or file, in what format, and is the cost billed or estimated? | Partly answered 2026-12-01 by a local dry run of `bob acp` (bob from npm, macOS): not in its log (`~/.bob/logs/shell/*.log`, JSON lines, no usage at `info`), but in its SQLite store `~/.bob/db/bob.db`. Table `tasks`: one row per ACP session, `env` JSON with `workspace` equal to the session's working directory (the bot's `acp-workspace-*`) and `model.id` (`premium-ide`, an alias rather than the served model); `costs` JSON `{"cost": 0.289056, "contextTokens": 17333}`. Table `messages`: each assistant message has `_meta.spend` `{cost, contextTokens}`, and their costs sum to the task's. No input/output token split. The unit of `cost` is taken as US dollars (Q-27, decided). Still open: whether a CI container's `HOME` keeps the store until the step ends. Since R-7 step 2 the bot reads this store after each ACP step whose definition says `"usage": "bob"` (Q-93, Q-94) |
-| Q-94 | When does the usage post-processor run, and which records are the step's? | **As built:** after every ACP step whose definition names one, unless the agent reported both a cost and a model over ACP; the step's session is every `tasks` row whose `env.workspace` is that step's own `acp-workspace-*` directory, so concurrent sessions do not mix. Whether a CI container's `HOME` keeps bob's store until the step ends is still Q-21's open part |
-| Q-97 | Can ACP agents be a pi provider package, configured in `settings.json` ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi))? | **As built:** not as a provider: pi 1.5.2's `streamSimple` gets no read roots and never sees an ACP agent's own tools, so the agent could not be confined (C-3a). They are defined in `reviewBot.acpAgents` in `settings.json` instead, `env` only as `$NAME` references, and run through the bot's ACP step. Revisit if pi's provider API gains a working directory and a tool hook |
-
 #### Evaluation
 
 The offline replay ([E-3](05-evaluation.md#e-3--metrics), [E-4](05-evaluation.md#e-4--replay-harness)).
@@ -809,7 +810,7 @@ The offline replay ([E-3](05-evaluation.md#e-3--metrics), [E-4](05-evaluation.md
 
 #### Harvest and metrics
 
-What the harvest job computes per PR and per week ([O-1](10-metrics.md#o-1--what-is-measured), [Aggregates](10-metrics.md#aggregates)).
+What the harvest job computes per PR and per week ([O-1](10-metrics.md#o-1--what-is-measured), [Aggregates](10-metrics.md#aggregates)). Moves to the harvest project with the rest of harvesting ([Q-99](#open-questions)); answered there, kept here until then.
 
 | ID | Question | Leaning |
 |---|---|---|
@@ -821,7 +822,7 @@ What the harvest job computes per PR and per week ([O-1](10-metrics.md#o-1--what
 
 #### Metrics export
 
-The OpenMetrics file and OTLP push ([O-5](10-metrics.md#o-5--prometheus-series)).
+The OpenMetrics file and OTLP push ([O-5](10-metrics.md#o-5--prometheus-series)). Moves to the harvest project with the rest of harvesting ([Q-99](#open-questions)); answered there, kept here until then.
 
 | ID | Question | Leaning |
 |---|---|---|
@@ -895,7 +896,7 @@ Rules, guards and verdicts ([R-10](#r-10--auto-merge-rules)).
 
 #### Review console
 
-The static console ([R-8](#r-8--review-console)).
+The static console ([R-8](#r-8--review-console)). Moves to the harvest project with the rest of harvesting ([Q-99](#open-questions)); answered there, kept here until then.
 
 | ID | Question | Leaning |
 |---|---|---|

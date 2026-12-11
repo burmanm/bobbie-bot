@@ -429,7 +429,7 @@ the same files can conflict on push):
 | `REVIEW_BOT_REPORTS_APP_ID` | variable | The App from step 2 |
 | `REVIEW_BOT_REPORTS_APP_PRIVATE_KEY` | secret | Its private key |
 | `REVIEW_BOT_HARVEST` | variable | `off` stops the job without a PR (L-8) |
-| `REVIEW_BOT_HUMAN_LABEL` | variable | The label that hands a PR to people, for the timings; default `review/human`. Without it, the first review request to a person counts |
+| `REVIEW_BOT_HUMAN_LABEL` | variable | The label that hands a PR to people, for the timings; default `review/human`. Only the label counts: a review request is not the hand-over (Q-18) |
 
 It runs daily, when a PR closes, and by hand (with an optional `since` time
 to backfill, up to the artifacts' retention). Each run:

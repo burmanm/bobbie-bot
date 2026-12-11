@@ -28,8 +28,8 @@
  *   grounding, cap), the most useful kind for L-3.
  * - **Timings**: PR ready (opened, or the first ready-for-review of a PR
  *   opened as draft) → first bot review → human-approval request (the first
- *   `humanLabel` label, else the first review request to a person or team,
- *   Q-18) → merge or close. Draft time is left out of every duration.
+ *   `humanLabel` label only, Q-18: a review request before it is not the
+ *   hand-over the bottleneck timings measure) → merge or close. Draft time is left out of every duration.
  *   *Author turnaround*: from each bot review to the next push of another
  *   head, the earliest of: a force push, a commit dated after the review, a
  *   run record of another head first seen after it. Commit dates are
@@ -138,6 +138,7 @@ export const PrMetrics = Type.Object(
         readyAt: Type.Optional(Time),
         firstBotReviewAt: Type.Optional(Time),
         humanRequestAt: Type.Optional(Time),
+        /** Always `label` since Q-18 was decided; `review-request` only in records from before. */
         humanRequestBy: Type.Optional(Type.Enum(["label", "review-request"] as const)),
         endedAt: Type.Optional(Time),
         timeToFirstBotReviewMs: Type.Optional(Ms),
@@ -308,8 +309,7 @@ export function prMetrics(i: PrMetricsInput): PrMetrics {
   const botReviews = events.filter((e): e is Extract<TimelineEvent, { kind: "review" }> => e.kind === "review" && e.author.type === "Bot" && ids.has(e.id));
   const firstBotReviewAt = botReviews[0]?.at;
   const label = events.find((e) => e.kind === "labeled" && e.label === humanLabel);
-  const request = events.find((e) => e.kind === "review-requested" && (e.reviewer === "User" || e.reviewer === "Team"));
-  const humanRequest = label !== undefined ? { at: label.at, by: "label" as const } : request !== undefined ? { at: request.at, by: "review-request" as const } : undefined;
+  const humanRequest = label !== undefined ? { at: label.at, by: "label" as const } : undefined;
   const endedAt = tl.state === "merged" ? tl.mergedAt : tl.state === "closed" ? tl.closedAt : undefined;
   const humanReviews = events.filter(
     (e): e is Extract<TimelineEvent, { kind: "review" }> => e.kind === "review" && isPerson(e.author) && e.author.login !== tl.author && e.state !== "PENDING",

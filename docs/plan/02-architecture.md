@@ -200,6 +200,11 @@ record and uploaded with it:
 
 ## A-7 — Store
 
+The harvest side of this section (the scheduled job and the store it
+writes) moves to a separate project
+([Q-99](07-roadmap.md#open-questions), decided 2026-12-11); the review job's
+side, an artifact only, stays.
+
 **The review job never writes to a repository or to storage.** It runs on
 `pull_request_target` for fork PRs and holds `pull-requests` and `checks`
 write permissions, plus `contents: read` and `issues: read` on private

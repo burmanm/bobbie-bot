@@ -325,7 +325,7 @@ reads. Instead the agents are defined in the bot's own key,
 `env` values only `$NAME` references to the review's environment; a
 relative `command` path in the agent directory), and still run through the
 bot's ACP step. `--acp-config` and `--acp-agent` replace an agent of the
-same name ([Q-97](07-roadmap.md#open)).
+same name ([Q-97](07-roadmap.md#open-questions)).
 
 ### To verify before implementing (pi 1.5.2)
 

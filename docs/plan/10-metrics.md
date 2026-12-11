@@ -9,6 +9,13 @@ it leaves GitHub.
 Measured from the first live run ([P-9](README.md#principles)), not
 optimized until the numbers show where to look.
 
+**Moving out** ([Q-99](07-roadmap.md#open-questions), decided 2026-12-11).
+Harvesting, the store, the reports, the export and the console go to a
+separate project with a dynamic UI, storage and metric pull jobs.
+review-bot keeps publishing what they need (run records, its check, its
+comments) and may provide tools to fetch it. This file stays as that
+project's starting design until it takes it over.
+
 ## O-1 — What is measured
 
 Three levels. Each metric names its source; "record" is the run record
@@ -85,11 +92,11 @@ envelope (`kind: "pr-metrics"`). Where the table leaves a choice:
 ### Per PR, timings
 
 Built from the PR's timeline. The **human-approval request** is the moment
-the review process hands the PR to people: by default the first time the
-`review/human` label is applied, falling back to the first review request
-to a person when the label is not used. The event that defines it is
-configurable because the review process owns it
-([Q-18](07-roadmap.md#open)).
+the review process hands the PR to people, the last step of the process:
+the first time the `review/human` label is applied, and nothing else. A
+review request to a person before it is not the hand-over, and the timings
+are there to find bottlenecks between the steps
+([Q-18](07-roadmap.md#open-questions)). The label's name is configurable.
 
 | Metric | From → to |
 |---|---|
@@ -106,8 +113,8 @@ is reported separately. Time a PR spends as draft is excluded.
 As built: the timeline is read with the threads (GraphQL `timelineItems`).
 *Ready* is the creation time, or the first ready-for-review of a PR opened
 as draft. The human-approval request is the first `review/human` label
-(`--human-label`, `REVIEW_BOT_HUMAN_LABEL`), else the first review request
-to a user or team. GitHub has no push event outside force pushes, so the
+(`--human-label`, `REVIEW_BOT_HUMAN_LABEL`); without one the PR has no
+human-approval request and no timings that start there. GitHub has no push event outside force pushes, so the
 author's next push is the earliest of a force push, a commit dated after the
 bot's review (the author sets that date), and a run record of another head
 first seen after it: an estimate. *Went back to the author* counts reviews
@@ -208,11 +215,12 @@ therefore daily.
 
 The review process already has a process-metrics tool, `review-metrics`
 ([I-4](09-process-integration.md#i-4--inputs-available-from-review-process)).
-Pure process timings (time to human request, human review time) are its
-territory, and two different definitions of "review wait" would be worse
-than one. The harvest job computes them anyway, because the bot-side
-numbers (bot phase, rounds, cost per PR) are only meaningful next to them,
-but:
+The harvest job computes every timing itself, the pure process ones (time
+to human request, human review time) included, and does not depend on
+review-process's tools ([Q-19](07-roadmap.md#open-questions), decided
+2026-12-11). The bot-side numbers (bot phase, rounds, cost per PR) are only
+meaningful next to them. Two different definitions of "review wait" would
+still be worse than one, so:
 
 - the definitions of the shared timings follow `review-metrics` and are
   changed there first ([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there));

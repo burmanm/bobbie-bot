@@ -223,13 +223,15 @@ test("timings: draft time left out; the label wins over an earlier review reques
   });
 });
 
-test("timings: without the label the first request to a person or team counts, a bot's does not; a run record of a new head is a push", () => {
+test("timings: without the label nothing hands the PR to people, review requests included (Q-18); a run record of a new head is a push", () => {
   const f = fixture();
   f.timeline.events = f.timeline.events.filter((e) => e.kind !== "labeled" && e.kind !== "commit" && e.kind !== "review-requested");
   f.timeline.events.push({ kind: "review-requested", at: at("15:20"), reviewer: "Bot" }, { kind: "review-requested", at: at("15:30"), reviewer: "Team" });
   const t = prMetrics(f).timings;
-  assert.equal(t.humanRequestAt, at("15:30"));
-  assert.equal(t.humanRequestBy, "review-request");
+  assert.equal(t.humanRequestAt, undefined);
+  assert.equal(t.humanRequestBy, undefined);
+  assert.equal(t.botPhaseMs, undefined);
+  assert.equal(t.humanReviewMs, undefined);
   // No commit event: run 101 first saw a new head at 11:05.
   assert.deepEqual(t.authorTurnaroundMs, [35 * MIN, 45 * MIN]);
 });

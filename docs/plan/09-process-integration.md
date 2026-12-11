@@ -91,18 +91,21 @@ contract in I-2.
 - Outside-contributor PRs that are not authorized for automatic review still
   need a completed `ai-review/<name>` check, or they never leave
   `review/bots`. The bot completes it as *skipped* (I-2 #1).
-- **CI failure and the state workflow.** With
+- **CI failure and the state workflow** (settled,
+  [Q-17](07-roadmap.md#open-questions)). With
   [C-9](06-ci-and-security.md#c-9--waiting-for-ci) the bot's check can be
-  *skipped* because CI failed. The state workflow should not read that as
-  "bots done" and request people; it should hold the PR in `review/author`
-  until CI passes. That ordering (tests → bots → humans) belongs to the
-  state workflow.
+  *skipped* because CI failed. The review process does not move forward
+  while CI fails: CI must pass before the LLM review, and the PR never
+  reaches `review/human`, which is the process's last step. The ordering
+  (tests → bots → humans) belongs to the state workflow.
 - **The human-approval request event.** Metrics need one well-defined
   moment when a PR is handed to people
-  ([O-1](10-metrics.md#o-1--what-is-measured)). The bot assumes the first
-  `review/human` label; review-process should state it, and
-  `review-metrics` and the harvest job should share the definition of every
-  timing ([O-3](10-metrics.md#o-3--relation-to-review-metrics)).
+  ([O-1](10-metrics.md#o-1--what-is-measured)). Settled: the first
+  `review/human` label, nothing earlier
+  ([Q-18](07-roadmap.md#open-questions)). The harvest job computes every
+  timing itself and does not depend on `review-metrics`
+  ([Q-19](07-roadmap.md#open-questions),
+  [O-3](10-metrics.md#o-3--relation-to-review-metrics)).
 - **Auto-merge (proposed, [R-10](07-roadmap.md#r-10--auto-merge-rules)).**
   The bot would publish an eligibility verdict per head SHA and still never
   approve. The approval and the merge (an approving identity and GitHub
