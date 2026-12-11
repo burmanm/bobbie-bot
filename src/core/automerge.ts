@@ -131,12 +131,13 @@ export function mergeAutoMergeRules(inputs: readonly RuleInput[]): RuleSet {
 
 /**
  * Paths no rule may merge (R-10 "never eligible"), in `REVIEW.md`'s glob
- * dialect: a name without `/` matches at any depth.
+ * dialect: a name without `/` matches at any depth. Not `.pi/`: the bot
+ * never loads a PR's `.pi/` (C-3), so it is the developers' own pi
+ * configuration, not the bot's (Q-75).
  */
 export const NEVER_ELIGIBLE = [
   ".github/**",
   ".review/**",
-  ".pi/**",
   "REVIEW.md",
   "AGENTS.md",
   "AGENTS.override.md",

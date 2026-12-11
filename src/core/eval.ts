@@ -27,6 +27,10 @@
  * - **Important hit**: issue-runs of expected Important issues hit by an
  *   Important finding, over all such issue-runs. A Nit at the right place
  *   counts for Known-bad hit, not here.
+ * - **Important as Nit** (Q-30): issue-runs of expected Important issues
+ *   hit by Nit findings only, over the same issue-runs as Important hit:
+ *   the model found the issue but misjudged its severity, a mistake the
+ *   report names rather than counting as a hit.
  * - **Findings on known-clean**: published Important findings on known-clean
  *   cases, summed over runs; `perReplay` divides by the runs per case, so it
  *   is the mean count per replay of the clean set. A finding labelled
@@ -187,6 +191,8 @@ export interface RunScore {
   hits: Map<string, string[]>;
   /** Expected issue id → hit by an Important finding. */
   importantHits: Set<string>;
+  /** Expected Important issue ids hit by Nit findings only (Q-30). */
+  importantAsNit: string[];
   cleanFindings: EvalFinding[];
   /** Expected issue ids that a refuted finding would have hit and no published finding hit. */
   lostToVerifier: string[];
@@ -195,16 +201,18 @@ export interface RunScore {
 export function scoreRun(c: EvalCase, run: EvalRun): RunScore {
   const hits = new Map<string, string[]>();
   const importantHits = new Set<string>();
+  const importantAsNit: string[] = [];
   const reviewed = run.status === "reviewed";
   for (const e of c.expected ?? []) {
     const by = reviewed ? run.published.filter((f) => findingHits(c, f, e)) : [];
     hits.set(e.id, [...new Set(by.map((f) => f.fingerprint))]);
     if (by.some((f) => f.tag === "important")) importantHits.add(e.id);
+    else if (e.tag === "important" && by.length > 0) importantAsNit.push(e.id);
   }
   const lostToVerifier = reviewed
     ? (c.expected ?? []).filter((e) => hits.get(e.id)!.length === 0 && (run.refuted ?? []).some((f) => findingHits(c, f, e))).map((e) => e.id)
     : [];
-  return { hits, importantHits, cleanFindings: reviewed ? run.published.filter((f) => isCleanFinding(c, f)) : [], lostToVerifier };
+  return { hits, importantHits, importantAsNit, cleanFindings: reviewed ? run.published.filter((f) => isCleanFinding(c, f)) : [], lostToVerifier };
 }
 
 // ---- report schema -------------------------------------------------------------
@@ -219,6 +227,8 @@ export const EvalMetrics = Type.Object(
     knownBadHit: Ratio,
     /** Expected Important issue-runs hit by an Important finding. */
     importantHit: Ratio,
+    /** Expected Important issue-runs hit by Nit findings only: severity misjudged (Q-30). */
+    importantAsNit: Ratio,
     findingsOnKnownClean: Type.Object(
       {
         /** Summed over runs. */
@@ -298,6 +308,8 @@ export const CaseResult = Type.Object(
           description: Type.String(),
           hitRuns: Count,
           importantHitRuns: Count,
+          /** Runs that hit this Important issue with Nit findings only (Q-30); 0 for a Nit issue. */
+          importantAsNitRuns: Count,
         },
         { additionalProperties: false },
       ),
@@ -313,6 +325,8 @@ export const CaseResult = Type.Object(
           important: Count,
           /** Expected issue ids hit in this run. */
           hits: Type.Array(Type.String()),
+          /** Expected Important issue ids hit by Nit findings only in this run (Q-30). */
+          importantAsNit: Type.Array(Type.String()),
           cleanAlarms: Count,
           refuted: Count,
           /** Expected issue ids lost to the verifier in this run. */
@@ -499,6 +513,7 @@ function caseResult(input: EvalCaseInput, runs: readonly EvalRun[]): { result: C
       description: e.description,
       hitRuns: scores.filter((s) => s.hits.get(e.id)!.length > 0).length,
       importantHitRuns: scores.filter((s) => s.importantHits.has(e.id)).length,
+      importantAsNitRuns: scores.filter((s) => s.importantAsNit.includes(e.id)).length,
     })),
     runs: sorted.map((r, i) => {
       const s = scores[i]!;
@@ -510,6 +525,7 @@ function caseResult(input: EvalCaseInput, runs: readonly EvalRun[]): { result: C
         published: r.published.length,
         important: r.published.filter((f) => f.tag === "important").length,
         hits: [...s.hits].filter(([, by]) => by.length > 0).map(([id]) => id),
+        importantAsNit: s.importantAsNit,
         cleanAlarms: s.cleanFindings.length,
         refuted: r.status === "reviewed" ? (r.refuted ?? []).length : 0,
         lostToVerifier: s.lostToVerifier,
@@ -545,6 +561,10 @@ export function variantMetrics(cases: readonly CaseResult[], runsPerCase: number
     knownBadHit: ratio(badRuns.filter((r) => r.hits.length > 0).length, badRuns.length),
     importantHit: ratio(
       important.reduce((n, i) => n + i.e.importantHitRuns, 0),
+      important.reduce((n, i) => n + i.runs, 0),
+    ),
+    importantAsNit: ratio(
+      important.reduce((n, i) => n + i.e.importantAsNitRuns, 0),
       important.reduce((n, i) => n + i.runs, 0),
     ),
     findingsOnKnownClean: {
@@ -756,13 +776,14 @@ export function renderEvalMarkdown(r: EvalReport): string {
   out.push(
     "A hit is a published finding whose location overlaps the expected issue's, or one labelled as matching it: a candidate match, judged outside the bot (E-0, E-6). " +
       "Known-bad hit counts case-runs with any expected issue hit; Important hit counts expected Important issues hit by an Important finding; " +
+      "Important as Nit counts those hit by Nit findings only, a misjudged severity (Q-30), which is not a hit; " +
       "findings on known-clean are published Important findings there, per replay of the clean cases. A run that failed or was skipped hits nothing. " +
       "Spend and wall time are mean / p95 per run; ≥ marks a lower bound (a step reported no usage).",
     "",
     "## Headline",
     "",
     ...markdownTable(
-      ["Variant", "Known-bad hit", "Important hit", "Findings on known-clean", "Spend mean / p95", "Wall mean / p95", "Runs failed / skipped"],
+      ["Variant", "Known-bad hit", "Important hit", "Important as Nit", "Findings on known-clean", "Spend mean / p95", "Wall mean / p95", "Runs failed / skipped"],
       r.variants.map((v) => {
         const m = v.metrics;
         const clean = m.findingsOnKnownClean;
@@ -770,6 +791,7 @@ export function renderEvalMarkdown(r: EvalReport): string {
           untrustedCell(v.name),
           pct(m.knownBadHit),
           pct(m.importantHit),
+          pct(m.importantAsNit),
           clean.perReplay === undefined ? DASH : `${Math.round(clean.perReplay * 100) / 100} per replay (${clean.findings} in all, ${clean.cases} of ${clean.of} cases)`,
           spend(m),
           wall(m),
@@ -812,7 +834,7 @@ export function renderEvalMarkdown(r: EvalReport): string {
         ...r.variants.map((v) => {
           const vc = v.cases[i]!;
           const ve = vc.expected.find((x) => x.id === e.id)!;
-          return `${runsOf(ve.hitRuns, vc.runs.length)}${e.tag === "important" ? `, Important ${ve.importantHitRuns}` : ""}`;
+          return `${runsOf(ve.hitRuns, vc.runs.length)}${e.tag === "important" ? `, Important ${ve.importantHitRuns}${ve.importantAsNitRuns > 0 ? `, as Nit ${ve.importantAsNitRuns}` : ""}` : ""}`;
         }),
       ]);
     }
@@ -870,7 +892,9 @@ export function renderEvalMarkdown(r: EvalReport): string {
             run.status,
             String(run.published),
             String(run.important),
-            kase.kind === "known-clean" ? DASH : runsOf(run.hits.length, kase.expected.length),
+            kase.kind === "known-clean"
+              ? DASH
+              : `${runsOf(run.hits.length, kase.expected.length)}${run.importantAsNit.length === 0 ? "" : ` (as Nit ${run.importantAsNit.map(untrustedCell).join(", ")})`}`,
             run.lostToVerifier.length === 0 ? String(run.refuted) : `${run.refuted} (lost ${run.lostToVerifier.map(untrustedCell).join(", ")})`,
             formatUsd(run.costUsd, !run.costComplete),
             formatMs(run.wallMs),

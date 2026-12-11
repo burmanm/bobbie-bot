@@ -356,7 +356,7 @@ that published the finding. Prune candidates are items not cited in the
 window (90 days to the newest data), outside the sections that prevent or
 frame findings ("Don't flag", "Skip these paths", "Limits", "Needs a
 human", "What failure looks like here"), and only once the store's runs
-reach back to the window's start ([Q-48](07-roadmap.md#open)). Items marked
+reach back to the window's start ([Q-48](07-roadmap.md#open-questions)). Items marked
 `(CI)` are listed (L-3). The spot-check is the newest five runs in the
 window that published, with the lines their findings cited. Only the root
 `REVIEW.md`; per-area files (A-5) are not covered yet.

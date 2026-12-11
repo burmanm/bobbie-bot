@@ -128,6 +128,11 @@ choice:
 - *Important hit*: issue-runs of expected Important issues hit by an
   **Important** finding, over all such issue-runs. A Nit at the right place
   counts for known-bad hit only.
+- *Important as Nit*: issue-runs of expected Important issues hit by Nit
+  findings only, over the same issue-runs as Important hit. The model found
+  the issue but misjudged its severity, and the report names it as that
+  mistake ([Q-30](07-roadmap.md#open-questions)): a headline column, "as
+  Nit k" per expected issue, and the issue ids per run.
 - *Findings on known-clean*: published Important findings there, summed
   over runs and also given per replay (divided by the runs per case), with
   how many clean cases had any. A finding labelled `correct` is left out.

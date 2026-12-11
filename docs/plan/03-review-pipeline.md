@@ -56,7 +56,7 @@ with tools.
   line the commits since add that the PR's diff does not add, means the
   base was merged in. A revert to the base's content looks the same and
   also gives a full review; lines the base only removes are not seen
-  ([Q-41](07-roadmap.md#open)). A full round after the first says why in
+  ([Q-41](07-roadmap.md#open-questions)). A full round after the first says why in
   the summary's first line and in the record (`run.scopeReason`), also when
   the platform had no diff of the commits since (a force push).
 - Skip conditions (configurable): draft, `deps`-labelled dependency-only

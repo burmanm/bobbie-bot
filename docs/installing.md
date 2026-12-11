@@ -1088,8 +1088,8 @@ rules:
   `maxChangedLines`, `authors`, `labels` (all required),
   `outsideContributors`, `mode` (`shadow`, the default, or `act`).
 - Whatever the rules say, a PR is not eligible when: it changes
-  `.github/`, `.review/`, `.pi/`, any `REVIEW.md`, `AGENTS.md`,
-  `CLAUDE.md` or `CODEOWNERS`, or the agent directory; a
+  `.github/`, `.review/`, any `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`
+  or `CODEOWNERS`, or the agent directory; a
   [guard](#central-rules) at any level matches; the check did not complete
   as `success`; an Important finding or a `Needs human:` note was
   published; a thread is still open; or the gate did not see required CI

@@ -129,6 +129,17 @@ test("a run that failed or was skipped hits nothing (E-3)", () => {
   assert.deepEqual(scoreRun(bad, run("v", "bad-1", 1, hitting)).hits.get("nil-map"), [FP("1")]);
 });
 
+test("an Important issue hit by Nit findings only is a misjudged severity, not an Important hit (Q-30)", () => {
+  const nitOnly = scoreRun(bad, run("v", "bad-1", 1, [f(FP("1"), "pkg/a.go", 11, "nit"), f(FP("2"), "pkg/a.go", 30, "nit")]));
+  assert.deepEqual(nitOnly.hits.get("nil-map"), [FP("1")], "still a hit for known-bad hit");
+  assert.equal(nitOnly.importantHits.has("nil-map"), false);
+  assert.deepEqual(nitOnly.importantAsNit, ["nil-map"], "a Nit issue hit by a Nit is not listed");
+  const both = scoreRun(bad, run("v", "bad-1", 1, [f(FP("1"), "pkg/a.go", 11, "nit"), f(FP("3"), "pkg/a.go", 12)]));
+  assert.deepEqual(both.importantAsNit, [], "an Important finding there as well is an Important hit");
+  assert.equal(both.importantHits.has("nil-map"), true);
+  assert.deepEqual(scoreRun(bad, run("v", "bad-1", 1, [f(FP("1"), "pkg/a.go", 11, "nit")], { status: "failed" })).importantAsNit, [], "a failed run hits nothing");
+});
+
 // ---- runs from records ---------------------------------------------------------
 
 function record(over: { conclusion?: "success" | "neutral" | "skipped"; partial?: string; deadline?: boolean; incomplete?: boolean } = {}): RunRecord {
@@ -305,6 +316,8 @@ test("E-3's four numbers per variant", () => {
   assert.deepEqual(base!.metrics.knownBadHit, { hit: 2, of: 6, share: 0.333333 });
   // Important hit: Important issue-runs hit by an Important finding. bad-1 run 1 only (run 2 is a nit).
   assert.deepEqual(base!.metrics.importantHit, { hit: 1, of: 6, share: 0.166667 });
+  // Important as Nit (Q-30): bad-1 run 2, the same Important issue-runs as the denominator.
+  assert.deepEqual(base!.metrics.importantAsNit, { hit: 1, of: 6, share: 0.166667 });
   assert.deepEqual(base!.metrics.findingsOnKnownClean, { findings: 0, perReplay: 0, cases: 0, of: 1 });
   assert.deepEqual(base!.metrics.runs, { total: 9, reviewed: 8, skipped: 0, failed: 1 });
   // Cost: every run, failed ones included; p95 nearest rank; the failed run's spend is a lower bound.
@@ -314,11 +327,13 @@ test("E-3's four numbers per variant", () => {
   assert.equal(base!.metrics.cost.incompleteRuns, 1);
   assert.deepEqual(cand!.metrics.knownBadHit, { hit: 1, of: 6, share: 0.166667 });
   assert.deepEqual(cand!.metrics.importantHit, { hit: 1, of: 6, share: 0.166667 });
+  assert.deepEqual(cand!.metrics.importantAsNit, { hit: 0, of: 6, share: 0 });
   assert.deepEqual(cand!.metrics.findingsOnKnownClean, { findings: 2, perReplay: 0.666667, cases: 1, of: 1 });
   assert.deepEqual(cand!.metrics.runs, { total: 9, reviewed: 8, skipped: 1, failed: 0 });
 
   const nilMap = base!.cases[0]!.expected[0]!;
-  assert.deepEqual([nilMap.hitRuns, nilMap.importantHitRuns], [2, 1], "2 of 3 runs, 1 as Important");
+  assert.deepEqual([nilMap.hitRuns, nilMap.importantHitRuns, nilMap.importantAsNitRuns], [2, 1, 1], "2 of 3 runs, 1 as Important, 1 as a Nit only");
+  assert.deepEqual(base!.cases[0]!.runs.map((x) => x.importantAsNit), [[], ["nil-map"], []]);
   assert.deepEqual(base!.cases[0]!.findings.map((x) => [x.fingerprint, x.runs, x.hits]), [[FP("1"), 2, ["nil-map"]]]);
   assert.equal(r.generatedAt, "2026-12-02T08:00:00.000Z", "the newest record, not a clock");
   assert.equal(r.repo, "o/a,o/c,o/r");
@@ -383,11 +398,13 @@ test("the Markdown states the definitions, the scripted model and the shared spl
   assert.match(md, /^# review-bot eval: `unit`\n/);
   assert.match(md, /3 of 3 case\(s\) are in both tune and held-out/);
   assert.match(md, /Replayed with the scripted model: `base`\. These runs check the harness, never review quality \(E-4\)\./);
-  assert.match(md, /\| `base` \| 33% \(2 of 6\) \| 17% \(1 of 6\) \| 0 per replay \(0 in all, 0 of 1 cases\) \| ≥0\.117 USD \/ ≥0\.300 USD \| 2s \/ 9s \| 1 \/ 0 of 9 \|/);
+  assert.match(md, /\| `base` \| 33% \(2 of 6\) \| 17% \(1 of 6\) \| 17% \(1 of 6\) \| 0 per replay \(0 in all, 0 of 1 cases\) \| ≥0\.117 USD \/ ≥0\.300 USD \| 2s \/ 9s \| 1 \/ 0 of 9 \|/);
   assert.match(md, /### No longer hit\n\n- `bad-1`, issue `nil-map` \(important\): hit in 2 of 3 runs before, 0 of 3 now\n/);
   assert.match(md, /### Newly hit\n\n- `bad-2`, issue `race` \(important\): hit in 0 of 3 runs before, 1 of 3 now\n/);
   assert.match(md, /### New findings on known-clean\n\n- `clean-1`: important at `c\.go:3`, `Possible leak`, in 2 of 2 runs/);
-  assert.match(md, /\| `nil-map` \| important \| `pkg\/a\.go:10-12` \| `Nil map write\.` \| 2 of 3, Important 1 \| 0 of 3, Important 0 \|/);
+  assert.match(md, /\| `nil-map` \| important \| `pkg\/a\.go:10-12` \| `Nil map write\.` \| 2 of 3, Important 1, as Nit 1 \| 0 of 3, Important 0 \|/);
+  assert.match(md, /Important as Nit counts those hit by Nit findings only, a misjudged severity \(Q-30\)/);
+  assert.match(md, /\| `base` \| `bad-1` \| 2 \| reviewed \| 1 \| 0 \| 1 of 2 \(as Nit `nil-map`\) \|/);
 });
 
 test("hostile text from the model, the PR or the manifest renders inert (H-51)", () => {

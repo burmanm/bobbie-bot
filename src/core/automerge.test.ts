@@ -137,7 +137,6 @@ describe("never eligible (R-10, C-3)", () => {
       ".review/guards.yaml",
       ".review/review-bot.yaml",
       ".review/go-guidelines.md",
-      ".pi/settings.json",
     ]) {
       const v = verdict({ paths: ["docs/a.md", p] }, everything);
       assert.equal(v.eligible, false, p);
@@ -145,6 +144,8 @@ describe("never eligible (R-10, C-3)", () => {
     }
     assert.equal(verdict({ paths: ["config/review-bot/settings.json"], never: { agentDirPath: "config/review-bot" } }, everything).eligible, false);
     assert.equal(verdict({ paths: ["config/review-bot/settings.json"] }, everything).eligible, true);
+    // A PR's .pi/ is never loaded by the bot (C-3): the developers' own pi configuration (Q-75).
+    assert.equal(verdict({ paths: [".pi/settings.json", ".pi/extensions/x.ts"] }, everything).eligible, true);
     assert.equal(verdict({ paths: ["vendor/x.go"], never: { extra: ["vendor/**"] } }, everything).eligible, false);
   });
   test("on the rules repository, org/ and repos/ are rules", () => {
