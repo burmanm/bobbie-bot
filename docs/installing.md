@@ -1211,6 +1211,10 @@ Limits:
 - Resolving a thread or approving starts no run: the sweep, every 30
   minutes, sees it.
 - Do not run it next to another workflow that sets `review/human`.
+- An organization's Actions policy can keep Dependabot, or outside
+  contributors, from starting workflows ("Actor is not allowed to trigger
+  Actions workflows" on the run's page; seen on cass-operator). Their events
+  then start nothing. The sweep and a run by hand still handle their PRs.
 - Where the branch requires an approval, also turn on its rule "Dismiss
   stale pull request approvals when new commits are pushed". Without it the
   bot's approval stands after a push until the job runs. Where the branch
