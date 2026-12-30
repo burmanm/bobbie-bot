@@ -112,15 +112,15 @@ export const SkipSchema = Type.Object(
 );
 
 /**
- * C-9 waiting for CI, used by the gate job only. `require`: off, required
- * (the base branch's required status checks minus ai-review/*), or
- * check-run / status-context / workflow names. `timeout`: "6h", "90m", or
+ * C-9 waiting for CI, used by the gate job only. `require`: off, all
+ * (everything that reports on the head, Q-104), required (the base branch's
+ * required status checks minus ai-review/*), or check-run / status-context / workflow names. `timeout`: "6h", "90m", or
  * seconds.
  */
 export const CiSchema = Type.Object(
   {
     require: Type.Optional(
-      Type.Union([Type.Enum(["off", "required"] as const), Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 })]),
+      Type.Union([Type.Enum(["off", "all", "required"] as const), Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 })]),
     ),
     onFailure: Type.Optional(Type.Enum(["skip", "review"] as const)),
     timeout: Type.Optional(Type.Union([Type.String({ minLength: 1 }), Type.Number({ exclusiveMinimum: 0 })])),
@@ -132,7 +132,7 @@ export const CiSchema = Type.Object(
  * The PR state job (R-10 step 5). `label`: the one that hands a PR to people
  * (Q-18), `review/human` unless set. `require`: the checks that must pass
  * first, as `ci.require` but never off; unset, `ci.require` decides, and
- * where that is off the base branch's required checks do. `mergeMethod`:
+ * where that is off too, all of them (Q-104). `mergeMethod`:
  * unset, squash where the repository allows it, else merge. Rebase is not
  * offered: it records no text, so the job could not tell its own auto-merge
  * from a person's.
@@ -141,7 +141,7 @@ export const StateSchema = Type.Object(
   {
     label: Type.Optional(Type.String({ minLength: 1, maxLength: 50, pattern: "^[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$" })),
     require: Type.Optional(
-      Type.Union([Type.Literal("required"), Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 })]),
+      Type.Union([Type.Enum(["all", "required"] as const), Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 })]),
     ),
     mergeMethod: Type.Optional(Type.Enum(["squash", "merge"] as const)),
   },

@@ -113,7 +113,8 @@ inputs:
     default: ""
   ci-require:
     description: >-
-      gate: wait for CI before reviewing (C-9). off; required (the base
+      gate: wait for CI before reviewing (C-9). off; all (everything that
+      reports on the head, Q-104); required (the base
       branch's required status checks minus ai-review/*); or check-run,
       status-context or workflow names, comma- or newline-separated. Over
       reviewBot.ci in settings.json; ci.require in .review/review-bot.yaml on

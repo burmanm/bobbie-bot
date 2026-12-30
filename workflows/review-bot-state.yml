@@ -6,20 +6,21 @@
 #   - adds the label review/human once CI passed on the PR's head, every
 #     ai-review/* check finished and no Important thread from a bot is open,
 #     and removes it when that stops being true (a push, a draft);
-#   - merges a PR that an automerge.yaml rule with `mode: act` lets merge,
-#     and that no guard stops: by GitHub auto-merge while the branch still
+#   - approves and merges a PR that an automerge.yaml rule with `mode: act`
+#     lets merge, and that no guard stops: by GitHub auto-merge while the branch still
 #     waits for required checks, else directly. Rules start in shadow, which
-#     only reports.
+#     only reports. Approving needs the repository setting "Allow GitHub
+#     Actions to create and approve pull requests".
 #
-# It never approves, holds no model key, and checks out and runs nothing from
-# a PR. Every trigger runs this file from the DEFAULT/BASE branch. Rules,
+# It holds no model key, and checks out and runs nothing from a PR. Every trigger runs this file from the DEFAULT/BASE branch. Rules,
 # guards and .review/review-bot.yaml are read from the base branch or the
 # rules repository.
 #
 # Configuration (docs/installing.md, "The PR state workflow"):
 #   REVIEW_BOT_STATE           "true" turns it on; anything else is off
-#   REVIEW_BOT_STATE_REQUIRE   the checks that must have passed: "required" (the
-#                              base branch's), or names. Unset: REVIEW_BOT_CI_REQUIRE.
+#   REVIEW_BOT_STATE_REQUIRE   the checks that must have passed: "all" on the
+#                              head, "required" (the base branch's), or names.
+#                              Unset: REVIEW_BOT_CI_REQUIRE, else "all".
 #                              state.require, then ci.require, in
 #                              .review/review-bot.yaml go over both
 #   REVIEW_BOT_HUMAN_LABEL     default review/human

@@ -6,7 +6,8 @@
  * `evaluateCi` is pure; `collectCi` reads the facts from GitHub. Only the
  * configured names are looked at: check runs, commit statuses and workflow
  * runs that are not required are ignored, and every `ai-review/*` check is
- * left out, so two reviewers never wait for each other.
+ * left out, so two reviewers never wait for each other. With `all` there are
+ * no names: `evaluateAll` looks at everything that reported on the head.
  */
 // Directly, not through pipeline/index.ts, which loads pi (F-7).
 import { formatDuration, parseDuration } from "../pipeline/config.ts";
@@ -16,8 +17,8 @@ export const CI_ON_FAILURE = ["skip", "review"] as const;
 export type CiOnFailure = (typeof CI_ON_FAILURE)[number];
 
 export interface CiWaitConfig {
-  /** `off`, `required` (base branch's required status checks), or names. */
-  require: "off" | "required" | string[];
+  /** `off`, `all` (whatever reports on the head), `required` (base branch's required status checks), or names. */
+  require: "off" | "all" | "required" | string[];
   onFailure: CiOnFailure;
   timeoutMs: number;
 }
@@ -32,13 +33,13 @@ export const OWN_CHECK_PREFIX = "ai-review/";
 const PASSED = new Set(["success", "skipped", "neutral"]);
 
 /**
- * `ci.require` as text: `off`, `required`, or names separated by commas or
+ * `ci.require` as text: `off`, `all`, `required`, or names separated by commas or
  * newlines. Throws on an empty list.
  */
 export function parseCiRequire(text: string): CiWaitConfig["require"] {
   const t = text.trim();
   if (t === "" || t === "off") return "off";
-  if (t === "required") return "required";
+  if (t === "required" || t === "all") return t;
   const names = [...new Set(t.split(/[,\n]/).map((n) => n.trim()).filter((n) => n !== ""))];
   if (names.length === 0) return "off";
   return names;
@@ -53,7 +54,7 @@ export function parseCiTimeout(v: string | number): number {
 
 export function describeCiConfig(c: CiWaitConfig): string {
   if (c.require === "off") return "off";
-  const what = c.require === "required" ? "the base branch's required checks" : c.require.join(", ");
+  const what = c.require === "all" ? "every check on the head" : c.require === "required" ? "the base branch's required checks" : c.require.join(", ");
   return `${what}; on failure ${c.onFailure}; timeout ${formatDuration(c.timeoutMs)}`;
 }
 
@@ -65,6 +66,8 @@ export interface CheckRunFact {
   conclusion: string | null;
   completedAt?: string;
   id?: number;
+  /** The check suite; one per workflow run for GitHub Actions. */
+  suiteId?: number;
   /** The output's summary, on `ai-review/*` runs only. */
   summary?: string;
 }
@@ -83,12 +86,17 @@ export interface WorkflowRunFact {
   status: string;
   conclusion: string | null;
   updatedAt?: string;
+  /** The event that started it. */
+  event?: string;
+  /** The workflow's file. */
+  path?: string;
+  suiteId?: number;
 }
 
 export interface CiFacts {
   checkRuns: CheckRunFact[];
   statuses: StatusFact[];
-  /** Only read when a name matched no check run and no status. */
+  /** Read for `all`, else only when a name matched no check run and no status. */
   workflowRuns: WorkflowRunFact[];
 }
 
@@ -101,6 +109,8 @@ export interface CiState {
   pending: string[];
   /** Passed names with no result that ran: every one was skipped or neutral. Absent when there is none. */
   notRun?: string[];
+  /** `all` only: nothing has reported on this head and nothing is known to be due. The state is then `pending`. */
+  absent?: true;
   /** Latest completion time among the required checks, once none is pending or one failed. */
   completedAt?: string;
 }
@@ -173,6 +183,95 @@ export function evaluateCi(required: readonly string[], facts: CiFacts): CiState
   return out;
 }
 
+/** What `all` is called where names are listed. */
+export const ALL_CHECKS = "all checks";
+
+/** review-bot's own workflows, which run on the PR's head too: a job of theirs waiting for `all` would wait for itself. */
+const OWN_WORKFLOW = /^\.github\/workflows\/review-bot[^/]*$/;
+const onPrCode = (event: string | undefined) => event !== "pull_request_target";
+
+/**
+ * `require: all` (Q-104): everything that reported on the head must have
+ * passed, and what is still running is waited for. No list to keep.
+ *
+ * - Check runs, commit statuses and workflow runs count, except
+ *   `ai-review/*` and review-bot's own workflows. `required` (the branch's
+ *   required checks) is waited for even before it reports.
+ * - A workflow that ran more than once on the head for the same event (a
+ *   re-trigger) counts by its newest run; one whose jobs were all skipped
+ *   does not replace an earlier one.
+ * - A workflow run counts itself, not only through its jobs: between two
+ *   jobs none is running, and a run that could not start has none.
+ *   `pull_request_target` runs count by their checks only: they run the
+ *   base branch's code, and GitHub does not hold a failed start against
+ *   the PR either.
+ * - An app's empty check suite does not count: some apps leave one queued
+ *   for ever.
+ * - Nothing reported at all is pending, and `absent`. So is a check that
+ *   reports later than everything else: it cannot be known here.
+ */
+export function evaluateAll(required: readonly string[], facts: CiFacts): CiState {
+  const counted: WorkflowRunFact[] = [];
+  const ignored = new Set<number>();
+  const seen = new Set<string>();
+  for (const w of [...facts.workflowRuns].sort((a, b) => b.id - a.id)) {
+    const key = `${w.path ?? w.name}\n${w.event ?? ""}`;
+    const own = OWN_WORKFLOW.test((w.path ?? "").split("@")[0]!) && w.event !== "pull_request" && w.event !== "push";
+    if (own || seen.has(key)) {
+      if (w.suiteId !== undefined) ignored.add(w.suiteId);
+      continue;
+    }
+    if (w.conclusion !== "skipped") seen.add(key);
+    counted.push(w);
+  }
+  const targetSuites = new Set(counted.filter((w) => !onPrCode(w.event)).map((w) => w.suiteId));
+
+  const by: Record<One, Set<string>> = { passed: new Set(), failed: new Set(), pending: new Set() };
+  let completedAt: string | undefined;
+  let any = false;
+  let ran = false;
+  const suites = new Map<number, Set<One>>();
+  const add = (name: string, r: One) => by[r].add(name.replace(/[\u0000-\u001f\u007f]+/g, " ").slice(0, 200) || "(unnamed)");
+  const checkRuns = facts.checkRuns.filter((c) => !c.name.startsWith(OWN_CHECK_PREFIX) && (c.suiteId === undefined || !ignored.has(c.suiteId)));
+  for (const c of checkRuns) {
+    const r = fromConclusion(c.status, c.conclusion);
+    add(c.name, r);
+    if (c.suiteId !== undefined) suites.set(c.suiteId, (suites.get(c.suiteId) ?? new Set()).add(r));
+    if (c.suiteId === undefined || !targetSuites.has(c.suiteId)) {
+      any = true;
+      ran ||= c.conclusion === "success";
+    }
+    if (c.status === "completed") completedAt = later(completedAt, c.completedAt);
+  }
+  for (const s of facts.statuses) {
+    if (s.context.startsWith(OWN_CHECK_PREFIX)) continue;
+    const r = fromStatus(s.state);
+    add(s.context, r);
+    any = true;
+    ran ||= r === "passed";
+    if (r !== "pending") completedAt = later(completedAt, s.updatedAt);
+  }
+  for (const w of counted) {
+    if (!onPrCode(w.event)) continue;
+    any = true;
+    const r = fromConclusion(w.status, w.conclusion);
+    // Its own name only where no job of it says the same.
+    if (r !== "passed" && !(w.suiteId !== undefined && suites.get(w.suiteId)?.has(r))) add(w.name || w.path || "", r);
+    if (w.status === "completed") completedAt = later(completedAt, w.updatedAt);
+  }
+  for (const n of evaluateCi(required, { ...facts, checkRuns }).pending) by.pending.add(n);
+
+  const out: CiState = { state: "passed", required: [ALL_CHECKS], passed: [...by.passed], failed: [...by.failed], pending: [...by.pending] };
+  out.state = out.failed.length > 0 ? "failed" : out.pending.length > 0 || !any ? "pending" : "passed";
+  if (!any && out.failed.length === 0 && out.pending.length === 0) {
+    out.absent = true;
+    out.pending = ["no check has reported yet"];
+  }
+  if (out.state === "passed" && !ran) out.notRun = [ALL_CHECKS];
+  if (out.state !== "pending" && completedAt !== undefined) out.completedAt = completedAt;
+  return out;
+}
+
 /**
  * The base branch's required status checks: classic branch protection
  * (from the branch, which any reader may fetch) and rulesets, minus every
@@ -190,8 +289,20 @@ export async function allRequiredChecks(gh: Github, branch: string): Promise<str
 /** The names `require` stands for on this PR. */
 export async function resolveRequired(gh: Github, require: CiWaitConfig["require"], baseRef: string): Promise<string[]> {
   if (require === "off") return [];
-  if (require === "required") return requiredChecks(gh, baseRef);
+  // With `all`: what is waited for before it reports.
+  if (require === "required" || require === "all") return requiredChecks(gh, baseRef);
   return require.filter((n) => !n.startsWith(OWN_CHECK_PREFIX));
+}
+
+/** `all` on `sha`. Throws when the workflow runs cannot be read: what is still to come would not be known. */
+export async function collectAll(gh: Github, sha: string, required: readonly string[]): Promise<CiState> {
+  return evaluateAll(required, await readAllCiFacts(gh, sha));
+}
+
+/** Everything that reported on `sha`. The runs first: once they are read as completed, the checks read after them are final. */
+export async function readAllCiFacts(gh: Github, sha: string): Promise<CiFacts> {
+  const workflowRuns = await gh.listWorkflowRuns(sha);
+  return { workflowRuns, checkRuns: await gh.listCheckRuns(sha), statuses: await gh.listStatuses(sha) };
 }
 
 /** Reads the facts for `required` on `sha` and evaluates them. */

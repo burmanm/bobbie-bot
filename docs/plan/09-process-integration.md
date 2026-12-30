@@ -49,7 +49,7 @@ rules.
 | 5 | Changes that always need a human (new `//nolint`, changed or removed assertions in existing tests) are a `Needs human:` line, **not findings**. The bot puts these lines in a warning block right under the count line (changed from "at the end of the summary" after the pilot's first runs, where the line was easy to miss). A finding is raised only when the PR description does not explain the change | RP decision 2026-10-21 |
 | 6 | Trade-offs stated in the PR description are not flagged. If one leads to a failure listed in `REVIEW.md`, ask a question instead of reporting a finding | RP decision 2026-10-21 |
 | 7 | Never flag what lint or a CI check enforces; never flag the changelog category | templates §3, RP decision 2026-10-21 |
-| 8 | Never approve. Review event is `COMMENT`. Blocking comes from the branch rule "require conversation resolution" and the state workflow, not from the bot | RP §3 layer 5 |
+| 8 | The review never approves. Its event is `COMMENT`. (The PR state job approves what a rule merges, [Q-105](07-roadmap.md#open).) Blocking comes from the branch rule "require conversation resolution" and the state workflow, not from the review | RP §3 layer 5 |
 | 9 | Do not repeat findings already posted on the PR — by this bot, another bot, or a human. Re-review covers only the new commits and re-checks earlier findings | RP §6 Loop B |
 | 10 | When the same problem appears in several places, report it once and list every location | templates §3 |
 | 11 | Summary starts with a count ("N important, M nits, K pre-existing"), says plainly when there is nothing to fix, lists what was checked and what could not be run, and reminds how to resolve (`[wrong]` / `[intentional]` / `[not-worth-it]`) | templates §3, §5 |
@@ -114,8 +114,8 @@ rules.
   [O-3](10-metrics.md#o-3--relation-to-review-metrics)).
 - **Auto-merge ([R-10](07-roadmap.md#r-10--auto-merge-rules)).** Carried
   out here since 2026-12-30, by the PR state job
-  ([Q-23](07-roadmap.md#open), [Q-102](07-roadmap.md#open)). Nothing
-  approves: where branch protection needs an approving review, the PR goes
-  to people. The process still needs a definition: a PR merged by a rule
+  ([Q-23](07-roadmap.md#open), [Q-102](07-roadmap.md#open)). It approves
+  what it merges ([Q-105](07-roadmap.md#open)); where the branch needs a
+  code owner or a second approval, the PR goes to people. The process still needs a definition: a PR merged by a rule
   never gets `review/human`, so its "waiting for people" time does not
   exist and should be counted apart, not as zero.

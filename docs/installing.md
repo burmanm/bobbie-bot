@@ -81,7 +81,7 @@ unset variable leaves the agent directory's `settings.json` in effect (F-7):
 | `REVIEW_BOT_GO_MODULES` | `.` | Directories with a `go.mod`, space-separated |
 | `REVIEW_BOT_APP_ID` | — | Set it to use the GitHub App identity |
 | `REVIEW_BOT_RECORD_RETENTION_DAYS` | 90 | Retention of the run-record artifact |
-| `REVIEW_BOT_CI_REQUIRE` | `off` | Wait for CI before reviewing ([below](#waiting-for-ci)): `off`, `required`, or names, comma-separated |
+| `REVIEW_BOT_CI_REQUIRE` | `off` | Wait for CI before reviewing ([below](#waiting-for-ci)): `off`, `all`, `required`, or names, comma-separated |
 | `REVIEW_BOT_CI_ON_FAILURE` | `skip` | `skip` or `review` when required CI failed |
 | `REVIEW_BOT_CI_TIMEOUT` | `6h` | How long a PR waits for CI |
 | `REVIEW_BOT_IMAGE` | the digest in `action/image.lock` | The action image ([below](#the-action-image)): `build`, or `<registry>/<name>@sha256:<digest>` |
@@ -90,7 +90,7 @@ unset variable leaves the agent directory's `settings.json` in effect (F-7):
 | `REVIEW_BOT_RULES_REPO` | — | The organization's [rules repository](#central-rules), a repository name in this repository's owner. Read at its default branch's head |
 | `REVIEW_BOT_RULES_REF` | — | Read the rules repository at this commit (40-hex SHA) instead |
 | `REVIEW_BOT_STATE` | — | `true` turns on [the PR state workflow](#the-pr-state-workflow) |
-| `REVIEW_BOT_STATE_REQUIRE` | `REVIEW_BOT_CI_REQUIRE` | The checks that must have passed before that workflow labels or merges a PR |
+| `REVIEW_BOT_STATE_REQUIRE` | `REVIEW_BOT_CI_REQUIRE`, else `all` | The checks that must have passed before that workflow labels or merges a PR: `all`, `required`, or names |
 
 Per-step limits, roles, tools and skip rules are set in the agent
 directory's `settings.json` under `reviewBot`; the base branch's
@@ -271,11 +271,17 @@ replaces):
 
 ```yaml
 ci:
-  require: required        # off | required | [build, "ci/jenkins", Tests]
+  require: all             # off | all | required | [build, "ci/jenkins", Tests]
   onFailure: skip          # skip | review
   timeout: 6h
 ```
 
+- `all` means everything that reports on the head commit (Q-104): every check
+  run, commit status and workflow run, but not `ai-review/*` or review-bot's
+  own workflows. There is no list to maintain. A check that is skipped
+  passes; one that is still running, or that the branch requires and has not
+  reported, is waited for. A re-run replaces the run before it. A PR no CI
+  runs for waits until the timeout.
 - `required` means the base branch's required status checks (branch
   protection and rulesets) minus every `ai-review/*` check. A list may name
   check runs (job names), commit-status contexts or workflow names.
@@ -844,7 +850,7 @@ checks out the PR, and nothing from the PR is executed anywhere.
 | `prepare` | **none**, ever (always `GITHUB_TOKEN`) | contents: read | Download the base and head trees as tarballs; run `go mod download` on a copy of the head's `go.mod` | Write to the PR, the repository, the Actions cache or any secret; build, test or `go generate` |
 | `setup` | **none**, and no token | none | Download the packages the agent directory lists (registries, git hosts) with lifecycle scripts off; upload the result | Read the PR or anything from it; post anything; run install scripts |
 | `review` | the model provider key (review step only); the App private key with the App identity | pull-requests: write, checks: write; on private repositories with the history tools also contents: read, issues: read | Post one review, thread replies, resolve its own threads, the check; upload the run record | Push, merge, approve, change labels, read other secrets, write to the repository or storage, run anything from the snapshot |
-| `state` ([PR state workflow](#the-pr-state-workflow)) | none; the App private key only to read a private rules repository | contents: write, pull-requests: write, checks: read, statuses: read, actions: read | Read PRs, their commits, diff, checks and threads; add and remove `review/human`; merge a PR, or turn auto-merge on, under a rule with `mode: act`; turn off auto-merge it turned on | Approve; bypass branch protection; run a model; run anything from the PR; touch a person's auto-merge |
+| `state` ([PR state workflow](#the-pr-state-workflow)) | none; the App private key only to read a private rules repository | contents: write, pull-requests: write, checks: read, statuses: read, actions: read | Read PRs, their commits, diff, checks and threads; add and remove `review/human`; approve and merge a PR, or turn auto-merge on, under a rule with `mode: act`; turn off auto-merge it turned on and dismiss its own approval | Bypass branch protection; approve without a rule; run a model; run anything from the PR; touch a person's auto-merge or approval |
 | `learn` report (reports repository) | the learn App's private key | its App token: contents: read, issues: read on the listed repositories; the job's `GITHUB_TOKEN`: contents: write on the reports repository, for checkout and push only | Read the store, each repository's `REVIEW.md` and learn PRs; write the report files | Write to a reviewed repository; run a model; run anything from a PR |
 | `learn` publish (reports repository) | none | issues: write on the reports repository | Create and edit its own report issues | Anything else |
 | `learn` propose (reports repository, `REVIEW_BOT_LEARN_PRS=on`) | the learn App's private key | its App token: contents: write, pull-requests: write, issues: write on the listed repositories; the job's `GITHUB_TOKEN`: contents: read | Read the store; create `agent/review-learn/<id>` branches, commit `REVIEW.md` there, open and label learn PRs | Write the default branch (by its code; see Q-57), run a model, run anything from a PR |
@@ -1129,18 +1135,26 @@ rules:
 are done" to people, or to its merge under a rule. It calls no model, needs
 no key, and is separate from the review.
 
-**It labels a PR `review/human`** when CI passed on the current head, every
+**It labels a PR `review/human`** when all CI passed on the current head, every
 `ai-review/*` check on it finished (*skipped* and *neutral* count, Q-103)
 and no Important thread from a bot is unresolved. It removes the label when
 that stops being true, for example on a push. The label is the job's: one
 added by hand is removed again if the PR is not ready.
 
-**It merges a PR** that a rule with `mode: act` lets merge: through GitHub
-auto-merge while the branch still waits for required checks, else directly
-(Q-102). Such a PR gets no `review/human`. When something stands in the way
-(the branch needs an approving review, a reviewer requested changes, a
-conflict, any failed check, GitHub refuses) the PR goes to people instead,
-and the job summary says why. The bot never approves.
+**It approves and merges a PR** that a rule with `mode: act` lets merge
+(Q-105, Q-102): an approving review for the head it checked, then the
+merge. GitHub auto-merge is used only when you name checks and the branch
+still waits for others; with `all` there is nothing left to wait for. Such a PR gets no `review/human`. The approval says which rule gave
+it and that no person looked.
+
+**It does neither, and the PR goes to people,** when something stands in
+the way: a failed check, a [guard](#central-rules), a reviewer who requested
+changes, a conflict, a branch that also wants a code owner's or a second
+approval, or a refusal by GitHub. The job summary says which. (While CI is
+still running or has failed, the PR waits and has no label.) If a PR stops
+qualifying after the approval, for example by a push, the job turns its
+auto-merge off and dismisses its approval. It does not approve the same
+commit twice, so dismissing the approval by hand stops the merge.
 
 To install it:
 
@@ -1150,31 +1164,36 @@ To install it:
    `pr-state` command. Update `review-bot.yml` to the same commit **before**
    adding a `state:` key to `.review/review-bot.yaml`: an older version
    refuses the unknown key and does not review.
-2. Name the checks that must pass, in `.review/review-bot.yaml` on the
-   default branch:
-
-   ```yaml
-   state:
-     require: ["Kind Integration Tests", "Cass Operator Build & Deploy"]
-     # label: review/human     # default
-     # mergeMethod: squash     # default: squash where allowed, else merge
-   ```
-
-   Names as for [`ci.require`](#waiting-for-ci): check runs, status contexts
-   or workflows; `required` for the branch's own. Without `state.require`
-   the job uses `ci.require`, then the variables `REVIEW_BOT_STATE_REQUIRE`
-   and `REVIEW_BOT_CI_REQUIRE`, then the branch's required checks. If none
-   is named, no PR is labelled or merged. A workflow with a path filter
-   that does not run leaves its name pending: name only checks that report
-   on every PR.
+2. For rules that act: in Settings → Actions → General, turn on **Allow
+   GitHub Actions to create and approve pull requests**. An organization can
+   hold it off for its repositories. The setting applies to every workflow
+   with `pull-requests: write`. Not needed for the label or shadow rules.
 3. Set the variable `REVIEW_BOT_STATE` to `true`. `REVIEW_BOT_HUMAN_LABEL`
    changes the label for this workflow and the harvest.
 4. Try it: run the workflow by hand with `dry-run`. The job summary has a
    line per open PR with what it would do and why.
 
+Nothing else is needed. These keys in `.review/review-bot.yaml` on the
+default branch change the defaults:
+
+```yaml
+state:
+  require: all          # all | required | [names], as for ci.require
+  label: review/human
+  mergeMethod: squash   # default: squash where allowed, else merge
+```
+
+`all` is every check on the head, as for [`ci.require`](#waiting-for-ci),
+except that a PR no CI runs for goes to people once the bots are done. A
+rule never merges such a PR. Without `state.require` the job uses
+`ci.require` unless it is `off`, then the variables
+`REVIEW_BOT_STATE_REQUIRE` and `REVIEW_BOT_CI_REQUIRE`, then the same keys in
+`settings.json`, then `all`. With names, a workflow with a path filter that
+does not run stays pending: name only checks that report on every PR.
+
 Permissions, all for the job's `GITHUB_TOKEN`: `contents: write` and
-`pull-requests: write` (GitHub needs both to merge), `checks: read`,
-`statuses: read`, `actions: read`. The repository's Actions settings must
+`pull-requests: write` (GitHub needs both to merge; the second also
+approves), `checks: read`, `statuses: read`, `actions: read`. The repository's Actions settings must
 not cap the token below that. With no `mode: act` rule, `contents: read` is
 enough. No GitHub App is needed; the App is used only to read a private
 [rules repository](#central-rules).
@@ -1192,18 +1211,25 @@ Limits:
 - Resolving a thread or approving starts no run: the sweep, every 30
   minutes, sees it.
 - Do not run it next to another workflow that sets `review/human`.
+- Where the branch requires an approval, also turn on its rule "Dismiss
+  stale pull request approvals when new commits are pushed". Without it the
+  bot's approval stands after a push until the job runs. Where the branch
+  restricts who can dismiss reviews, the job cannot withdraw its approval;
+  the run then fails and says so.
+- `GITHUB_TOKEN` cannot approve a PR that `github-actions[bot]` opened. Such
+  a PR goes to people.
 
 ### Dependabot and Go modules
 
 Dependabot has no write access, so its PRs get no automatic review, and a
 rule needs one unless it says otherwise. This rule merges a bump of Go
-modules that passed CI, with no review (Q-101). On the default branch, in
+modules that passed all of CI, with no review (Q-101). On the default branch, in
 `.review/automerge.yaml`:
 
 ```yaml
 rules:
   - id: dependabot-go-modules
-    mode: shadow                    # act: merge
+    mode: shadow                    # act: approve and merge
     withoutReview: true             # needs dependencyBump and bot authors
     dependencyBump: true
     paths: ["go.mod", "go.sum"]     # at any depth; "/go.mod" for the root only
@@ -1217,8 +1243,9 @@ In place of the review the job checks that:
 - only `go.mod` and `go.sum` files changed, and in `go.mod` only `require`,
   `go` and `toolchain` lines. A `replace` that was already there may stay;
   adding, changing or removing one sends the PR to people;
-- every check named in `state.require` ran and passed on this head
-  (*skipped* does not count), and no other check failed;
+- all CI on this head passed and at least one check really ran; with names in
+  `state.require`, each of those ran (*skipped* does not count) and no other
+  check failed;
 - no thread is open, no [guard](#central-rules) matches, and no review of
   this head is still running.
 

@@ -47,7 +47,7 @@ export type CiCommand = (typeof CI_COMMANDS)[number];
 export const CI_USAGE = `CI commands (used by the action; see docs/installing.md):
   review-bot gate [--repo o/r] [--event-name N] [--event-path F] [--pr N]
                   [--name main] [--agent-dir D] [--label ai-review/approved]
-                  [--lifetime per-push|per-pr] [--ci-require off|required|NAMES]
+                  [--lifetime per-push|per-pr] [--ci-require off|all|required|NAMES]
                   [--ci-on-failure skip|review] [--ci-timeout 6h] [--ignore-ci]
                   [--output F] [--records-dir D]
   review-bot complete-check --head-sha SHA [--repo o/r] [--name main] [--outcome O]
@@ -68,12 +68,13 @@ export const CI_USAGE = `CI commands (used by the action; see docs/installing.md
   review-bot pr-state [--repo o/r] [--event-name N] [--event-path F] [--pr N]
                   [--name main] [--agent-dir D] [--agent-dir-path P]
                   [--rules-dir D] [--label ${DEFAULT_HUMAN_LABEL}]
-                  [--require required|NAMES] [--dry-run]
+                  [--require all|required|NAMES] [--dry-run]
                   The PR state job (R-10): labels a PR for people once CI
-                  passed and the bots are done, and merges one that an
+                  passed and the bots are done, and approves and
+                  merges one that an
                   automerge.yaml rule with mode: act lets merge. Looks at the
                   PR the event names, else at every open PR. --require: the
-                  checks that must have passed; .review/review-bot.yaml
+                  checks that must have passed (default all); .review/review-bot.yaml
                   (state.require, else ci.require) goes over it. --dry-run
                   changes nothing
 

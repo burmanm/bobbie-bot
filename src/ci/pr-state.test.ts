@@ -91,8 +91,9 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     const { r, writes } = await run(repo);
     assert.equal(stateOf(r), "auto-merge");
     assert.equal(repo.pulls[7]!.state, "merged");
-    assert.deepEqual(writes.map((c) => [c.method, c.path]), [["PUT", "/pulls/7/merge"]], "one write: no approval, no label");
-    const body = writes[0]!.body as { sha: string; merge_method: string; commit_message: string };
+    assert.deepEqual(writes.map((c) => [c.method, c.path]), [["POST", "/graphql"], ["PUT", "/pulls/7/merge"]], "the approval and the merge, no label");
+    assert.deepEqual(repo.pulls[7]!.reviews!.map((x) => [x.state, x.head]), [["APPROVED", HEAD]]);
+    const body = writes[1]!.body as { sha: string; merge_method: string; commit_message: string };
     assert.equal(body.sha, HEAD);
     assert.equal(body.merge_method, "squash");
     assert.equal(body.commit_message, `Review-bot-auto-merge: rule=dependabot-go head=${HEAD}`);
@@ -106,7 +107,7 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     assert.equal(repo.pulls[7]!.state, undefined, "not merged");
     assert.equal(repo.pulls[7]!.autoMerge!.method, "SQUASH");
     assert.equal(enabling(first.writes).length, 1);
-    assert.equal((first.writes[0]!.body as { variables: { head: string } }).variables.head, HEAD);
+    assert.equal((enabling(first.writes)[0]!.body as { variables: { head: string } }).variables.head, HEAD);
     assert.deepEqual((await run(repo)).writes, [], "a repeated event changes nothing");
   });
 
@@ -139,7 +140,7 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     repo.comparisons![NEXT] = { commits: [bumpCommit(NEXT)], files: bumpFiles() };
     repo.files![`go.mod@${NEXT}`] = BUMPED;
     repo.checks!.push(...green(NEXT));
-    assert.match((await run(repo)).r.did.join(), /auto-merge off \(it was for an earlier head\),auto-merge on/);
+    assert.match((await run(repo)).r.did.join(), /auto-merge off \(it was for an earlier head\),approved, rule dependabot-go,auto-merge on/);
     assert.ok(repo.pulls[7]!.autoMerge!.body!.endsWith(`head=${NEXT}`));
   });
 
@@ -150,8 +151,8 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     ["pending CI", (r) => Object.assign(r.checks![1]!, { status: "in_progress", conclusion: null }), /required CI is pending/],
     ["CI that has not reported", (r) => (r.checks = []), /required CI is pending/],
     ["one check that has not reported", (r) => r.checks!.pop(), /required CI is pending/],
-    ["CI that was skipped", (r) => (r.checks![1]!.conclusion = "skipped"), /e2e was skipped/],
-    ["no named check", (r) => (r.files![`.review/review-bot.yaml@${BASE}`] = "{}"), /required CI is (not named|pending)/],
+    ["CI that was skipped", (r) => (r.checks![1]!.conclusion = "skipped"), /\(e2e\) was skipped/],
+    ["no named check", (r) => (r.files![`.review/review-bot.yaml@${BASE}`] = "state:\n  require: required\n"), /required CI is (not named|pending)/],
     ["a failing check nobody named", (r) => r.checks!.push({ id: 3, name: "osv-scan", head_sha: HEAD, status: "completed", conclusion: "failure" }), /./],
     ["another author", (r) => (r.pulls[7]!.user = { login: "mallory" }), /author mallory not allowed/],
     ["a person called like the bot", (r) => (r.pulls[7]!.user = { login: "dependabot" }), /author dependabot not allowed/],
@@ -166,7 +167,6 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     ["an open thread", (r) => (r.pulls[7]!.threads = [{ author: "bob", body: "wait" }]), /1 open thread/],
     ["a review under way", (r) => r.checks!.push(review(HEAD, null)), /./],
     ["an invalid configuration", (r) => (r.files![`.review/review-bot.yaml@${BASE}`] = "nonsense: 1"), /./],
-    ["a needed approval", (r) => (r.pulls[7]!.reviewDecision = "REVIEW_REQUIRED"), /./],
     ["requested changes", (r) => (r.pulls[7]!.reviews = [{ state: "CHANGES_REQUESTED", login: "bob" }]), /./],
     ["a conflict", (r) => (r.pulls[7]!.mergeable = "CONFLICTING"), /./],
     ["a draft", (r) => (r.pulls[7]!.draft = true), /./],
@@ -188,14 +188,120 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     });
   }
 
-  test("a rule goes to people, with the reason, when the branch needs an approval; the bot gives none (P-8)", async () => {
+  const oldReview = (repo: FakeRepo) => repo.pulls[7]!.reviews!.map((r) => [r.state, r.head]);
+
+  test("the approval carries a branch that requires one, names its commit, and is given once", async () => {
     const repo = dependabot();
+    repo.approvals = { count: 1 };
+    repo.protection = { main: ["slow"] };
+    const { r, writes } = await run(repo);
+    assert.equal(stateOf(r), "auto-merge");
+    assert.deepEqual(oldReview(repo), [["APPROVED", HEAD]]);
+    assert.match(repo.pulls[7]!.reviews![0]!.body!, /rule `dependabot-go`.*No person has looked at it[^]*Review-bot-auto-merge: rule=dependabot-go head=a{40}$/);
+    assert.match(JSON.stringify(writes[0]!.body), /addPullRequestReview/, "approved before auto-merge goes on");
+    assert.deepEqual((await run(repo)).writes, [], "a repeated event approves nothing twice");
+    repo.checks!.push({ id: 4, name: "slow", head_sha: HEAD, status: "completed", conclusion: "success" });
+    delete repo.pulls[7]!.autoMerge;
+    await run(repo);
+    assert.equal(repo.pulls[7]!.state, "merged");
+  });
+
+  test("the approval is withdrawn when the PR stops qualifying: a push, a failed check, a change request, a guard, shadow mode", async () => {
+    const stops: Array<[string, (r: FakeRepo) => void]> = [
+      ["push", (r) => (r.pulls[7]!.head = NEXT)],
+      ["failed check", (r) => (r.checks![1]!.conclusion = "failure")],
+      ["change request", (r) => r.pulls[7]!.reviews!.push({ state: "CHANGES_REQUESTED", login: "bob" })],
+      ["guard", (r) => (r.files![`.review/guards.yaml@${BASE}`] = `guards:\n  - id: hold\n    reason: freeze\n    paths: ["go.mod"]\n`)],
+      ["shadow", (r) => (r.files![`.review/automerge.yaml@${BASE}`] = rule({ mode: "shadow" }))],
+      ["no rules", (r) => delete r.files![`.review/automerge.yaml@${BASE}`]],
+    ];
+    for (const [what, stop] of stops) {
+      const repo = dependabot();
+      repo.protection = { main: ["slow"] };
+      await run(repo);
+      repo.comparisons![NEXT] = { commits: [{ sha: NEXT, author: "mallory", committer: "mallory" }], files: bumpFiles() };
+      stop(repo);
+      const { r } = await run(repo);
+      assert.equal(r.error, undefined, what);
+      assert.deepEqual(oldReview(repo)[0], ["DISMISSED", HEAD], what);
+      assert.equal(repo.pulls[7]!.autoMerge, undefined, what);
+      assert.deepEqual((await run(repo)).writes, [], `${what}: once`);
+    }
+  });
+
+  test("an approval that was withdrawn, by the job or a person, is not given again on that head, but is on the next", async () => {
+    const repo = dependabot();
+    repo.protection = { main: ["slow"] };
     repo.checks!.push(review(HEAD, "skipped"));
-    repo.pulls[7]!.reviewDecision = "REVIEW_REQUIRED";
-    const { r, calls } = await run(repo);
+    await run(repo);
+    repo.pulls[7]!.reviews![0]!.state = "DISMISSED";
+    const { r } = await run(repo);
     assert.equal(stateOf(r), "human");
-    assert.match(r.decision!.reasons.join("; "), /needs an approving review, which the bot never gives/);
-    assert.ok(!calls.some((c) => c.path.includes("/reviews") || JSON.stringify(c.body ?? "").includes("addPullRequestReview")));
+    assert.match(r.decision!.reasons.join("; "), /approval of this head was withdrawn/);
+    assert.equal(repo.pulls[7]!.autoMerge, undefined);
+    repo.pulls[7]!.head = NEXT;
+    repo.comparisons![NEXT] = { commits: [bumpCommit(NEXT)], files: bumpFiles() };
+    repo.files![`go.mod@${NEXT}`] = BUMPED;
+    repo.checks!.push(...green(NEXT));
+    assert.equal(stateOf((await run(repo)).r), "auto-merge");
+    assert.deepEqual(oldReview(repo), [["DISMISSED", HEAD], ["APPROVED", NEXT]]);
+  });
+
+  test("a branch that wants a code owner or a second approval: withdrawn, to people, and no approving and dismissing with every event", async () => {
+    for (const approvals of [{ count: 1, codeOwner: true }, { count: 2 }]) {
+      const repo = dependabot();
+      repo.approvals = approvals;
+      repo.checks!.push(review(HEAD, "skipped"));
+      const { r } = await run(repo);
+      assert.equal(stateOf(r), "human");
+      assert.match(r.decision!.reasons.join("; "), /needs more than the bot's approval/);
+      assert.deepEqual(oldReview(repo), [["DISMISSED", HEAD]]);
+      assert.deepEqual(repo.pulls[7]!.labels, ["dependencies", LABEL]);
+      assert.deepEqual((await run(repo)).writes, []);
+    }
+  });
+
+  test("without the repository's setting GitHub refuses the approval: nothing merges, people get it and the setting is named", async () => {
+    const repo = dependabot();
+    repo.settings = { approve: false };
+    repo.checks!.push(review(HEAD, "skipped"));
+    const { r } = await run(repo);
+    assert.equal(stateOf(r), "human");
+    assert.match(r.decision!.reasons.join("; "), /Allow GitHub Actions to create and approve pull requests/);
+    assert.notEqual(repo.pulls[7]!.state, "merged");
+  });
+
+  test("a push while it approves: the approval is withdrawn and nothing merges", async () => {
+    const repo = dependabot();
+    repo.onApproved = () => (repo.pulls[7]!.head = NEXT);
+    const { r } = await run(repo);
+    assert.match(r.error!, /changed while it was approved/);
+    assert.deepEqual(oldReview(repo), [["DISMISSED", HEAD]]);
+    assert.notEqual(repo.pulls[7]!.state, "merged");
+    const stuck = dependabot();
+    stuck.onApproved = () => (stuck.pulls[7]!.head = NEXT);
+    stuck.noDismissals = true;
+    assert.match((await run(stuck)).r.error!, /changed while it was approved.*dismiss it by hand/);
+  });
+
+  test("an approval that cannot be withdrawn fails the run and says what to do; the label still follows", async () => {
+    const repo = dependabot();
+    repo.protection = { main: ["slow"] };
+    repo.checks!.push(review(HEAD, "skipped"));
+    await run(repo);
+    repo.noDismissals = true;
+    repo.files![`.review/automerge.yaml@${BASE}`] = rule({ mode: "shadow" });
+    const { r } = await run(repo);
+    assert.match(r.error!, /could not be withdrawn, dismiss it by hand/);
+    assert.equal(repo.pulls[7]!.autoMerge, undefined);
+    assert.ok(repo.pulls[7]!.labels.includes(LABEL));
+  });
+
+  test("a person's approval, even one that copies the job's text, is never dismissed", async () => {
+    const repo = dependabot({ rule: rule({ mode: "shadow" }) });
+    repo.pulls[7]!.reviews = [{ state: "APPROVED", login: "alice", body: `Review-bot-auto-merge: rule=x head=${HEAD}` }];
+    await run(repo);
+    assert.equal(repo.pulls[7]!.reviews[0]!.state, "APPROVED");
   });
 
   test("a merge GitHub refuses goes to people; a head that moved is an error and leaves the PR alone", async () => {
@@ -241,7 +347,7 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
   test("the merge method: configured, else one the repository allows", async () => {
     const merge = dependabot();
     merge.settings = { squash: false };
-    const w = (await run(merge)).writes[0]!.body as { merge_method: string; commit_message: string };
+    const w = (await run(merge)).writes[1]!.body as { merge_method: string; commit_message: string };
     assert.equal(w.merge_method, "merge");
     assert.match(w.commit_message, /^Bump k8s\.io\/api\n\nReview-bot-auto-merge: /);
     const refused = dependabot();
@@ -254,7 +360,7 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     const repo = dependabot();
     const { r, writes } = await run(repo, { dryRun: true });
     assert.deepEqual(writes, []);
-    assert.deepEqual(r.did, ["would: merged (squash), rule dependabot-go"]);
+    assert.deepEqual(r.did, ["would: approved, rule dependabot-go", "would: merged (squash), rule dependabot-go"]);
   });
 });
 
@@ -343,6 +449,70 @@ describe("review/human", () => {
     repo.checks!.push(green(HEAD)[1]!);
     await run(repo, { settings, label: "from-input" });
     assert.deepEqual(repo.pulls[7]!.labels, ["from yaml"]);
+  });
+});
+
+describe("every check on the head (the default, Q-104)", () => {
+  const CI = { id: 20, head_sha: HEAD, name: "CI", status: "completed", conclusion: "success" as string | null, event: "pull_request", path: ".github/workflows/ci.yml", check_suite_id: 1 };
+  /** No list of checks anywhere, two CI jobs, and this job's own run going on. */
+  const all = (repo: FakeRepo): FakeRepo => {
+    delete repo.files![`.review/review-bot.yaml@${BASE}`];
+    repo.checks = [...repo.checks!.map((c) => (c.name.startsWith("ai-review/") ? c : { ...c, suite: 1 })), { id: 30, name: "state", head_sha: HEAD, status: "in_progress", conclusion: null, suite: 2 }];
+    repo.workflowRuns = [{ ...CI }, { id: 21, head_sha: HEAD, name: "review-bot-state", status: "in_progress", conclusion: null, event: "pull_request_target", path: ".github/workflows/review-bot-state.yml", check_suite_id: 2 }];
+    return repo;
+  };
+
+  test("green: an ordinary PR goes to people, a Dependabot bump is approved and merged", async () => {
+    assert.equal(stateOf((await run(all(ordinary()))).r), "human");
+    const repo = all(dependabot());
+    assert.equal(stateOf((await run(repo)).r), "auto-merge");
+    assert.equal(repo.pulls[7]!.state, "merged");
+  });
+
+  test("not green: a check nobody listed failed or runs, a workflow between two jobs, one that could not start", async () => {
+    const not: Array<[string, (r: FakeRepo) => void]> = [
+      ["failed", (r) => (r.checks![0]!.conclusion = "failure")],
+      ["running", (r) => Object.assign(r.checks![0]!, { status: "in_progress", conclusion: null })],
+      ["between jobs", (r) => Object.assign(r.workflowRuns![0]!, { status: "in_progress", conclusion: null })],
+      ["not started", (r) => r.workflowRuns!.push({ ...CI, id: 22, name: "e2e", path: ".github/workflows/e2e.yml", conclusion: "startup_failure", check_suite_id: 9 })],
+      ["pending status", (r) => (r.statuses = [{ sha: HEAD, context: "jenkins", state: "pending" }])],
+      ["a required check that has not reported", (r) => (r.protection = { main: ["slow"] })],
+    ];
+    for (const [what, change] of not) {
+      const person = all(ordinary());
+      change(person);
+      assert.equal(stateOf((await run(person)).r), "not-ready", what);
+      const bump = all(dependabot());
+      change(bump);
+      await run(bump);
+      assert.notEqual(bump.pulls[7]!.state, "merged", what);
+      assert.equal(bump.pulls[7]!.reviews, undefined, what);
+    }
+  });
+
+  test("a PR no CI runs for goes to people once the bots are done, and is never merged by a rule", async () => {
+    const none = (repo: FakeRepo) => {
+      all(repo);
+      repo.checks = repo.checks!.filter((c) => c.suite !== 1);
+      repo.workflowRuns!.shift();
+      return repo;
+    };
+    const person = await run(none(ordinary()));
+    assert.equal(stateOf(person.r), "human");
+    assert.match(person.r.decision!.reasons[0]!, /no CI ran on this head/);
+    const early = none(ordinary());
+    early.checks = early.checks!.filter((c) => c.name === "state");
+    assert.equal(stateOf((await run(early)).r), "not-ready", "just pushed");
+    const bump = none(dependabot());
+    assert.match((await run(bump)).r.verdict!, /required CI is not reported/);
+    assert.notEqual(bump.pulls[7]!.state, "merged");
+  });
+
+  test("workflow runs that cannot be read are an error, not a green CI", async () => {
+    const repo = all(dependabot());
+    repo.forbidden = ["/actions/runs"];
+    assert.match((await run(repo)).r.error!, /403/);
+    assert.notEqual(repo.pulls[7]!.state, "merged");
   });
 });
 

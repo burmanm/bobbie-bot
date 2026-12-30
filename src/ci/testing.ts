@@ -17,7 +17,7 @@ export interface FakeRepo {
     mergeable?: string;
     mergeState?: string;
     reviewDecision?: string;
-    reviews?: Array<{ state: string; login: string }>;
+    reviews?: Array<{ state: string; login: string; bot?: boolean; body?: string; head?: string }>;
     threads?: Array<{ resolved?: boolean; author: string; bot?: boolean; body: string }>;
     autoMerge?: { by: string; bot?: boolean; body?: string; method?: string };
   }>;
@@ -29,7 +29,13 @@ export interface FakeRepo {
     files: Array<{ filename: string; status: string; previous_filename?: string; additions?: number; deletions?: number }>;
   }>;
   /** Repository settings; all on unless set. */
-  settings?: { autoMerge?: boolean; squash?: boolean; merge?: boolean };
+  settings?: { autoMerge?: boolean; squash?: boolean; merge?: boolean; approve?: boolean };
+  /** Approving reviews the branches need, and whether a code owner's must be among them (a bot is none). */
+  approvals?: { count: number; codeOwner?: boolean };
+  /** Dismissing a review is refused. */
+  noDismissals?: boolean;
+  /** Called after the job approved, before the answer is read. */
+  onApproved?: (pr: number) => void;
   /** The identity GraphQL mutations act as; a bot (GITHUB_TOKEN) unless set. */
   actor?: { login: string; bot: boolean };
   /** Answers the next merge calls with this status and message, once each. */
@@ -48,6 +54,7 @@ export interface FakeRepo {
     head_sha: string;
     status: string;
     conclusion: string | null;
+    suite?: number;
     app?: string;
     started_at?: string;
     completed_at?: string;
@@ -58,7 +65,7 @@ export interface FakeRepo {
   /** Branch → required contexts from rulesets. */
   rulesets?: Record<string, string[]>;
   statuses?: Array<{ sha: string; context: string; state: string; updated_at?: string }>;
-  workflowRuns?: Array<{ id: number; head_sha: string; name: string; status: string; conclusion: string | null; updated_at?: string }>;
+  workflowRuns?: Array<{ id: number; head_sha: string; name: string; status: string; conclusion: string | null; updated_at?: string; event?: string; path?: string; check_suite_id?: number }>;
   /** Endpoints (path prefixes) that answer 403, e.g. "/actions/runs". */
   forbidden?: string[];
   /** Check run ids whose update is refused (created by another identity). */
@@ -182,6 +189,7 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
           started_at: c.started_at ?? null,
           completed_at: c.completed_at ?? null,
           app: { slug: c.app ?? "github-actions" },
+          check_suite: c.suite === undefined ? null : { id: c.suite },
           output: c.output ?? { title: null, summary: null },
         })),
       });
@@ -220,7 +228,7 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
       const error = repo.mergeErrors?.shift();
       if (error !== undefined) return reply(error.status, { message: error.message });
       if (b.sha !== p.head) return reply(409, { message: "Head branch was modified. Review and try the merge again." });
-      if ((p.state ?? "open") !== "open" || waiting(repo, p)) return reply(405, { message: "Pull Request is not mergeable" });
+      if ((p.state ?? "open") !== "open" || waiting(repo, p) || decision(repo, p) === "REVIEW_REQUIRED") return reply(405, { message: "Pull Request is not mergeable" });
       p.state = "merged";
       return reply(200, { merged: true });
     }
@@ -249,7 +257,16 @@ function waiting(repo: FakeRepo, p: FakePull): boolean {
   return !required.every(passed);
 }
 
-/** The PR state job's three GraphQL requests, told apart by their name; GitHub's own rules on when auto-merge can be turned on. */
+/** GitHub's reviewDecision: null where the branch needs no review. An approval counts whatever head it was given for, as GitHub's does unless stale ones are dismissed. */
+function decision(repo: FakeRepo, p: FakePull): string | null {
+  if (p.reviewDecision !== undefined) return p.reviewDecision;
+  if (repo.approvals === undefined) return null;
+  const by = new Map((p.reviews ?? []).filter((r) => r.state !== "DISMISSED").map((r) => [r.login, r]));
+  const approved = [...by.values()].filter((r) => r.state === "APPROVED");
+  return approved.length >= repo.approvals.count && (repo.approvals.codeOwner !== true || approved.some((r) => r.bot !== true)) ? "APPROVED" : "REVIEW_REQUIRED";
+}
+
+/** The PR state job's GraphQL requests, told apart by their name; GitHub's own rules on when auto-merge can be turned on. */
 function graphql(repo: FakeRepo, q: { query: string; variables: Record<string, unknown> }): unknown {
   const actor = (login: string, bot: boolean) => ({ __typename: bot ? "Bot" : "User", login });
   const request = (p: FakePull) => (p.autoMerge === undefined ? null : { enabledBy: actor(p.autoMerge.by, p.autoMerge.bot === true), commitBody: p.autoMerge.body ?? null });
@@ -268,6 +285,22 @@ function graphql(repo: FakeRepo, q: { query: string; variables: Record<string, u
     delete byId!.autoMerge;
     return { data: { disablePullRequestAutoMerge: { pullRequest: { id: q.variables.id } } } };
   }
+  if (q.query.includes("addPullRequestReview")) {
+    const p = byId!;
+    const who = repo.actor ?? { login: "github-actions", bot: true };
+    if (repo.settings?.approve === false) return error("GitHub Actions is not permitted to approve pull requests.");
+    if (p.user.login.replace(/\[bot\]$/, "") === who.login) return error("Can not approve your own pull request");
+    (p.reviews ??= []).push({ state: "APPROVED", login: who.login, bot: who.bot, body: String(q.variables.body), head: String(q.variables.head) });
+    repo.onApproved?.(p.number);
+    return { data: { addPullRequestReview: { pullRequestReview: { id: `R_${p.number}_${p.reviews.length - 1}`, state: "APPROVED", pullRequest: { state: (p.state ?? "open").toUpperCase(), headRefOid: p.head, reviewDecision: decision(repo, p) } } } } };
+  }
+  if (q.query.includes("dismissPullRequestReview")) {
+    if (repo.noDismissals === true) return error("Could not dismiss the review");
+    const [, pr, n] = String(q.variables.id).split("_");
+    repo.pulls[Number(pr)]!.reviews![Number(n)]!.state = "DISMISSED";
+    return { data: { dismissPullRequestReview: { pullRequestReview: { id: q.variables.id } } } };
+  }
+  if (q.query.includes("node(id: $id)")) return { data: { node: { state: (byId!.state ?? "open").toUpperCase(), headRefOid: byId!.head, reviewDecision: decision(repo, byId!) } } };
   const p = repo.pulls[Number(q.variables.number)];
   if (p === undefined) return error("Could not resolve to a PullRequest");
   const from = Number(q.variables.cursor ?? 0);
@@ -288,13 +321,16 @@ function graphql(repo: FakeRepo, q: { query: string; variables: Record<string, u
           baseRef: { target: { oid: p.base } },
           mergeable: p.mergeable ?? "MERGEABLE",
           mergeStateStatus: p.mergeState ?? (waiting(repo, p) ? "BLOCKED" : "CLEAN"),
-          reviewDecision: p.reviewDecision ?? null,
+          reviewDecision: decision(repo, p),
           authorAssociation: p.association ?? "MEMBER",
           // GraphQL gives a bot's login without the [bot] REST adds.
           author: actor(p.user.login.replace(/\[bot\]$/, ""), p.user.type === "Bot"),
           labels: { nodes: p.labels.map((name) => ({ name })) },
           autoMergeRequest: request(p),
           latestOpinionatedReviews: { nodes: (p.reviews ?? []).map((r) => ({ state: r.state, author: { login: r.login } })) },
+          reviews: {
+            nodes: (p.reviews ?? []).flatMap((r, n) => (["APPROVED", "DISMISSED"].includes(r.state) ? [{ id: `R_${p.number}_${n}`, state: r.state, body: r.body ?? "", author: actor(r.login, r.bot === true) }] : [])),
+          },
           reviewThreads: {
             pageInfo: { hasNextPage: from + 100 < threads.length, endCursor: String(from + 100) },
             nodes: threads.slice(from, from + 100).map((t) => ({ isResolved: t.resolved ?? false, comments: { nodes: [{ body: t.body, author: actor(t.author, t.bot === true) }] } })),

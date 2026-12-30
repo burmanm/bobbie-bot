@@ -70,7 +70,7 @@ them up, and merging it is the maintainers' decision
 | The model cannot exfiltrate | No network tools, no shell. The GitHub token and provider key are in the runner process, and no tool returns them. Codemode's sandbox has no process, file system or network |
 | The PR cannot hide anything from the reviewer | The search tools ignore `.gitignore`, `.ignore` and similar files in the snapshot (pi's own `find` and `grep` honour them, so ours replace or wrap them). What is skipped comes only from `REVIEW.md` on the base branch. A PR's changes to ignore files, and to the knowledge files above, are in the diff and reviewed like any other change |
 | Posted text cannot act | Text from the model or the PR is inert Markdown: nothing in it is fetched, linked to another host, notifies, or is a command line ([S-7](03-review-pipeline.md#s-7--publish)) |
-| Worst case is bounded | A fully subverted reviewer can only emit findings. Those pass mechanical grounding and limits, and are posted as comments by a bot that cannot approve |
+| Worst case is bounded | A fully subverted reviewer can only emit findings. Those pass mechanical grounding and limits, and are posted as comments by a job that cannot approve. Where a rule with `mode: act` needs the review, silence from it can let a PR inside that rule's limits be approved and merged (R-10, H-86) |
 
 Untrusted text sits in clearly delimited sections of `context.md`, with
 delimiter look-alikes neutralized. That is hygiene; the table is the
@@ -243,7 +243,9 @@ repository (Q-68).
 As built (R-10 step 5, `workflows/review-bot-state.yml`): the PR state job
 is a workflow of its own, off unless `REVIEW_BOT_STATE` is `true`. It acts
 as the job's `GITHUB_TOKEN` with `contents: write` and `pull-requests:
-write` (GitHub asks for both to merge or to turn auto-merge on),
+write` (GitHub asks for both to merge or to turn auto-merge on; the second
+also covers its approving review, which needs the repository setting "Allow
+GitHub Actions to create and approve pull requests", Q-105),
 `checks: read`, `statuses: read` and `actions: read`. No other job has
 `contents: write` on a reviewed repository. It holds no model key, reads
 only GitHub's API and runs nothing from the PR. `GITHUB_TOKEN` cannot get
@@ -315,7 +317,7 @@ of a good one ([D-16](README.md#key-decisions)).
 
 | Key | Values | Default |
 |---|---|---|
-| `ci.require` | `off`; `required` (the base branch's required status checks, minus every `ai-review/*` check); or a list of check-run, status-context or workflow names | `off` |
+| `ci.require` | `off`; `all` (everything that reports on the head, no list to keep, [Q-104](07-roadmap.md#open)); `required` (the base branch's required status checks, minus every `ai-review/*` check); or a list of check-run, status-context or workflow names | `off` |
 | `ci.onFailure` | `skip` (complete the check as *skipped*, "CI failed: <names>") or `review` (review anyway, and say so in the summary) | `skip` |
 | `ci.timeout` | How long to wait for CI before giving up | `6h` |
 

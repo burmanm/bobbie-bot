@@ -73,13 +73,15 @@ will act on every comment. Drop a finding only when code proves it wrong;
 otherwise keep it but label it. Style belongs to linters; nits are capped by
 the repository's `REVIEW.md`.
 
-**P-8 — Comment, never approve.** The bot posts a comment-only review and
-never approves; a bot approval never counts as a human one. Whether open
+**P-8 — The review comments, never approves.** The bot posts a comment-only
+review; no model output is ever an approval. Amended 2026-12-30: the PR
+state job, which is code, approves a PR that a maintainers' rule with
+`mode: act` merges ([Q-105](07-roadmap.md#open)), and says in the approval
+that no person looked. Whether open
 findings block a merge is decided by the review process (conversation
 resolution and the review-state workflow), not by the bot. A PR that a
 maintainers' rule lets merge without a person is merged by code under that
-rule ([R-10](07-roadmap.md#r-10--auto-merge-rules)), still without an
-approval.
+rule ([R-10](07-roadmap.md#r-10--auto-merge-rules)).
 
 **P-10 — The repository owns what matters.** The bot ships a review
 *method* and no review *guidance*. What to focus on, what not to flag, and

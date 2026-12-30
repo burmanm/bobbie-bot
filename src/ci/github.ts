@@ -281,8 +281,8 @@ export class Github {
   }
 
   /** Every check run on the SHA (the latest of each), any name; `ai-review/*` ones with their summary. */
-  async listCheckRuns(sha: string): Promise<Array<{ id: number; name: string; status: string; conclusion: string | null; completedAt?: string; summary?: string }>> {
-    const runs = await this.pages<{ id: number; name: string; status: string; conclusion: string | null; completed_at?: string | null; output?: { summary?: string | null } | null }>(
+  async listCheckRuns(sha: string): Promise<Array<{ id: number; name: string; status: string; conclusion: string | null; completedAt?: string; summary?: string; suiteId?: number }>> {
+    const runs = await this.pages<{ id: number; name: string; status: string; conclusion: string | null; completed_at?: string | null; check_suite?: { id: number } | null; output?: { summary?: string | null } | null }>(
       `${this.base()}/commits/${encodeURIComponent(sha)}/check-runs?filter=latest&per_page=100`,
       (p) => (p as { check_runs?: never[] }).check_runs,
     );
@@ -292,6 +292,7 @@ export class Github {
       status: r.status,
       conclusion: r.conclusion,
       ...(r.completed_at ? { completedAt: r.completed_at } : {}),
+      ...(r.check_suite ? { suiteId: r.check_suite.id } : {}),
       ...(r.name.startsWith("ai-review/") && r.output?.summary ? { summary: r.output.summary } : {}),
     }));
   }
@@ -306,12 +307,21 @@ export class Github {
   }
 
   /** Workflow runs for the SHA (needs `actions: read`). */
-  async listWorkflowRuns(sha: string): Promise<Array<{ id: number; name: string; status: string; conclusion: string | null; updatedAt?: string }>> {
-    const runs = await this.pages<{ id: number; name?: string | null; status: string; conclusion: string | null; updated_at?: string }>(
+  async listWorkflowRuns(sha: string): Promise<Array<{ id: number; name: string; status: string; conclusion: string | null; updatedAt?: string; event?: string; path?: string; suiteId?: number }>> {
+    const runs = await this.pages<{ id: number; name?: string | null; status: string; conclusion: string | null; updated_at?: string; event?: string; path?: string; check_suite_id?: number }>(
       `${this.base()}/actions/runs?head_sha=${encodeURIComponent(sha)}&per_page=100`,
       (p) => (p as { workflow_runs?: never[] }).workflow_runs,
     );
-    return runs.map((r) => ({ id: r.id, name: r.name ?? "", status: r.status, conclusion: r.conclusion, ...(r.updated_at ? { updatedAt: r.updated_at } : {}) }));
+    return runs.map((r) => ({
+      id: r.id,
+      name: r.name ?? "",
+      status: r.status,
+      conclusion: r.conclusion,
+      ...(r.updated_at ? { updatedAt: r.updated_at } : {}),
+      ...(r.event ? { event: r.event } : {}),
+      ...(r.path ? { path: r.path } : {}),
+      ...(r.check_suite_id === undefined ? {} : { suiteId: r.check_suite_id }),
+    }));
   }
 
   /**

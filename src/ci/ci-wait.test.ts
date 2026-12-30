@@ -1,7 +1,7 @@
 /** Waiting for CI (C-9): evaluation, the gate table, re-triggers and the sweep. No network. */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { type CiFacts, DEFAULT_CI_WAIT, evaluateCi, parseCiRequire, parseCiTimeout } from "./ci-wait.ts";
+import { type CiFacts, DEFAULT_CI_WAIT, evaluateAll, evaluateCi, parseCiRequire, parseCiTimeout } from "./ci-wait.ts";
 import { type GateConfig, type GateEvent, gateEventFrom, resolveGateConfig, runGate, STALE_IN_PROGRESS_MS } from "./gate.ts";
 import { Github } from "./github.ts";
 import { fakeGithub, type FakeRepo, SHA_A, SHA_B, SHA_C } from "./testing.ts";
@@ -406,4 +406,57 @@ test("evaluateCi: notRun names what passed without running: every result skipped
   assert.equal(r.state, "passed");
   assert.deepEqual(r.notRun, ["e2e"]);
   assert.ok(!("notRun" in evaluateCi(["build"], f)));
+});
+
+test("evaluateAll (Q-104): cass-operator's Dependabot PR as GitHub had it on 2026-12-30 is green, its re-run included", () => {
+  const run = (id: number, name: string, o: object = {}) => ({ id, name, status: "completed", conclusion: "success", event: "pull_request", path: `.github/workflows/${name}.yml`, suiteId: id, ...o });
+  const check = (name: string, suiteId: number, conclusion: string | null = "success") => ({ name, status: conclusion === null ? "in_progress" : "completed", conclusion, suiteId });
+  const target = { event: "pull_request_target" };
+  const facts = {
+    statuses: [],
+    workflowRuns: [run(1, "build"), run(2, "kind"), run(3, "check_pr_linked_issue", { ...target, conclusion: "startup_failure" }), run(4, "review-bot", { ...target, conclusion: "startup_failure" })],
+    checkRuns: [check("unit", 1), check("Publish Helm chart", 1, "skipped"), check("kind_int_tests (scale_up)", 2)],
+  };
+  const ok = evaluateAll([], facts);
+  assert.deepEqual([ok.state, ok.required, ok.failed, ok.pending, ok.notRun, ok.absent], ["passed", ["all checks"], [], [], undefined, undefined]);
+
+  const state = (o: Partial<typeof facts>, required: string[] = []) => {
+    const s = evaluateAll(required, { ...facts, ...o } as never);
+    return [s.state, ...s.failed, ...s.pending];
+  };
+  assert.deepEqual(state({ checkRuns: [...facts.checkRuns, check("lint", 1, "failure")] }), ["failed", "lint"]);
+  assert.deepEqual(state({ checkRuns: [...facts.checkRuns, check("Check linked issues", 3, "failure")] }), ["failed", "Check linked issues"], "a pull_request_target job that ran counts");
+  assert.deepEqual(state({ checkRuns: [...facts.checkRuns, check("review", 4, "failure"), check("ai-review/main", 4, null)] }), ["passed"], "review-bot's own jobs do not");
+  assert.deepEqual(state({ workflowRuns: [run(1, "build"), run(2, "kind", { status: "in_progress", conclusion: null })] }), ["pending", "kind"]);
+  assert.deepEqual(state({ workflowRuns: [run(1, "build", { conclusion: "action_required" })], checkRuns: [] }), ["pending", "build"], "a fork's run waiting for approval");
+  assert.deepEqual(state({}, ["ci/jenkins"]), ["pending", "ci/jenkins"], "a required check is waited for before it reports");
+  // The same workflow twice on one head: the newest decides, unless it was skipped.
+  const twice = (conclusion: string) => ({ workflowRuns: [run(1, "build", { conclusion: "cancelled" }), run(9, "build", { conclusion })], checkRuns: [check("unit", 1, "cancelled"), check("unit", 9, conclusion)] });
+  assert.deepEqual(state(twice("success")), ["passed"]);
+  assert.deepEqual(state(twice("skipped")), ["failed", "unit"]);
+  // review-bot in a pull_request workflow of the PR's own is not ours.
+  assert.deepEqual(state({ workflowRuns: [run(1, "review-bot-x", { conclusion: "failure" })], checkRuns: [] }), ["failed", "review-bot-x"]);
+});
+
+test("evaluateAll: nothing reported is pending and absent; only skipped jobs passed without running", () => {
+  const none = evaluateAll([], { checkRuns: [], statuses: [], workflowRuns: [] });
+  assert.deepEqual([none.state, none.absent], ["pending", true]);
+  assert.equal(evaluateAll(["build"], { checkRuns: [], statuses: [], workflowRuns: [] }).absent, undefined);
+  const skipped = evaluateAll([], { checkRuns: [{ name: "a", status: "completed", conclusion: "skipped" }], statuses: [], workflowRuns: [] });
+  assert.deepEqual([skipped.state, skipped.notRun], ["passed", ["all checks"]]);
+});
+
+test("gate: ci.require all waits for whatever runs on the head, and not for its own job", async () => {
+  assert.equal(parseCiRequire(" all "), "all");
+  const own = { id: 5, name: "gate", head_sha: SHA_A, status: "in_progress", conclusion: null, suite: 5 };
+  const ci = { id: 6, name: "unit", head_sha: SHA_A, status: "in_progress", conclusion: null as string | null, suite: 6 };
+  const r = repo("ci:\n  require: all\n", {
+    checks: [own, ci],
+    workflowRuns: [{ id: 5, head_sha: SHA_A, name: "review-bot", status: "in_progress", conclusion: null, event: "pull_request_target", path: ".github/workflows/review-bot.yml", check_suite_id: 5 }],
+  });
+  const decide = async () => (await runGate(client(r).gh, ev("synchronize"), inputs, () => {})).decision;
+  const wait = await decide();
+  assert.deepEqual([wait.kind, (wait as { reason: string }).reason], ["wait", "waiting for CI: unit"]);
+  Object.assign(ci, { status: "completed", conclusion: "success" });
+  assert.equal((await decide()).kind, "review");
 });

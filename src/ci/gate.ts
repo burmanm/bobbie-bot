@@ -33,6 +33,7 @@ import { formatDuration, parseBotConfigYaml } from "../pipeline/config.ts";
 import {
   type CiState,
   type CiWaitConfig,
+  collectAll,
   collectCi,
   DEFAULT_CI_WAIT,
   describeCiConfig,
@@ -349,7 +350,7 @@ async function authorizationFacts(gh: Github, event: GateEvent, pr: PullSummary,
 async function readCi(gh: Github, pr: PullSummary, ci: CiWaitConfig, log: (line: string) => void): Promise<CiState | undefined> {
   try {
     const required = await resolveRequired(gh, ci.require, pr.baseRef);
-    return await collectCi(gh, pr.headSha, required, log);
+    return ci.require === "all" ? await collectAll(gh, pr.headSha, required) : await collectCi(gh, pr.headSha, required, log);
   } catch (e) {
     log(`could not read the required CI checks: ${e instanceof Error ? e.message : String(e)}`);
     return undefined;
@@ -390,7 +391,7 @@ function ciOutcome(review: Extract<GateDecision, { kind: "review" }>, config: Ga
     ...base,
     ci: state,
     required: ci.required,
-    ...(ci.failed.length > 0 ? { failed: ci.failed } : {}),
+    ...(ci.failed.length > 0 ? { failed: ci.failed.slice(0, 100) } : {}),
     ...(ci.completedAt === undefined ? {} : { ciCompletedAt: ci.completedAt }),
   });
   if (ci.state === "passed") return { decision: { ...review, reason: `${review.reason}; CI passed (${nameList(ci.required)})` }, waiting: info("passed") };

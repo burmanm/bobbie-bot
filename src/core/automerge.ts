@@ -1,6 +1,6 @@
 /**
  * Auto-merge rules (R-10): which PRs a rule would let merge without a
- * person, decided by code (P-1). The bot never approves (P-8); it
+ * person, decided by code (P-1). The review never approves (P-8); it
  * computes an *eligibility verdict* per head SHA from mechanical conditions
  * and the review's result, and the PR state job carries it out for a rule
  * with `mode: act` (D-10, Q-23, core/pr-state.ts). No model is asked whether

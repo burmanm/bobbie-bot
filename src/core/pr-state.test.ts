@@ -20,6 +20,7 @@ const facts = (o: Partial<PrStateFacts> = {}): PrStateFacts => ({
   actProblems: [],
   branchWaitsFor: [],
   autoMergeAllowed: true,
+  approvals: [],
   ...o,
 });
 const verdict = (mode: "act" | "shadow", eligible = true): AutoMergeVerdict => ({
@@ -93,9 +94,27 @@ test("the job's own auto-merge follows the head; a person's is never touched", (
 test("the merge text names the rule and the head, and only a bot's request with it last is the job's", () => {
   const body = autoMergeCommitBody("Bump\nReview-bot-auto-merge: rule=x head=1", "dependabot-go", HEAD);
   assert.equal(body, `Bump Review-bot-auto-merge: rule=x head=1\n\nReview-bot-auto-merge: rule=dependabot-go head=${HEAD}`);
-  assert.equal(ownAutoMergeHead({ byBot: true, commitBody: body }), HEAD);
-  assert.equal(ownAutoMergeHead({ byBot: true, commitBody: `${body}\r\n` }), HEAD);
-  assert.equal(ownAutoMergeHead({ byBot: false, commitBody: body }), undefined);
-  assert.equal(ownAutoMergeHead({ byBot: true, commitBody: `${body}\nmore` }), undefined);
-  assert.equal(ownAutoMergeHead({ byBot: true, commitBody: null }), undefined);
+  assert.equal(ownAutoMergeHead({ byBot: true, text: body }), HEAD);
+  assert.equal(ownAutoMergeHead({ byBot: true, text: `${body}\r\n` }), HEAD);
+  assert.equal(ownAutoMergeHead({ byBot: false, text: body }), undefined);
+  assert.equal(ownAutoMergeHead({ byBot: true, text: `${body}\nmore` }), undefined);
+  assert.equal(ownAutoMergeHead({ byBot: true, text: null }), undefined);
+});
+
+test("it approves the head a rule merges, once, and withdraws its approval as soon as no rule does (Q-105)", () => {
+  const act = { verdict: verdict("act") };
+  assert.equal(decidePrState(facts(act)).approval, "give");
+  assert.equal(decidePrState(facts({ ...act, approvals: [HEAD] })).approval, "keep");
+  assert.equal(decidePrState(facts({ ...act, approvals: [OLD] })).approval, "give", "an approval of another head does not count");
+  assert.equal(decidePrState(facts()).approval, "keep", "none to withdraw");
+  for (const o of [{}, { ci: { state: "failed" as const, detail: "e2e" } }, { ...act, actProblems: ["x"] }, { verdict: verdict("shadow") }]) {
+    assert.equal(decidePrState(facts({ ...o, approvals: [OLD] })).approval, "withdraw");
+  }
+  assert.equal(decidePrState(facts({ open: false, approvals: [HEAD] })).approval, "keep");
+});
+
+test("a PR no CI ran for: to people once the bots are done, not before", () => {
+  const absent = { ci: { state: "absent" as const, detail: "" } };
+  assert.deepEqual(short(facts(absent)), ["human", "add", "keep"]);
+  assert.deepEqual(short(facts({ ...absent, check: "missing" })), ["not-ready", "keep", "keep"]);
 });
