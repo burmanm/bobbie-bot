@@ -20,7 +20,6 @@ import {
 import { type GuardSet, mergeGuards } from "./guards.ts";
 
 const NO_GUARDS: GuardSet = { guards: [], errors: [] };
-const DEPS = ["go.mod", "go.sum", "package.json", "package-lock.json"];
 
 const facts = (o: Partial<AutoMergeFacts> = {}): AutoMergeFacts => ({
   repo: "example/widget",
@@ -30,7 +29,6 @@ const facts = (o: Partial<AutoMergeFacts> = {}): AutoMergeFacts => ({
   labels: [],
   paths: ["docs/guide.md"],
   size: { files: 1, changedLines: 10 },
-  dependencyPaths: DEPS,
   never: {},
   ci: "passed",
   review: { conclusion: "success", important: 0, needsHuman: 0, openThreads: 0 },
@@ -69,11 +67,6 @@ describe("rule conditions", () => {
     const r = set(file([{ id: "bot", paths: ["**"], authors: ["Renovate[bot]"], labels: ["Deps", "auto"] }]));
     assert.equal(verdict({ author: "renovate[bot]", labels: ["deps", "AUTO"] }, r).eligible, true);
     assert.deepEqual(verdict({ author: "alice", labels: ["deps"] }, r).rules[0]!.failed, ["author alice not allowed", "missing label auto"]);
-  });
-  test("dependency bump: every path a dependency file", () => {
-    const r = set(file([{ id: "deps", dependencyBump: true }]));
-    assert.equal(verdict({ paths: ["go.mod", "go.sum"] }, r).eligible, true);
-    assert.deepEqual(verdict({ paths: ["go.mod", "main.go"] }, r).rules[0]!.failed, ["main.go not a dependency file"]);
   });
   test("outside contributors only when a rule says so (C-4); an unknown association is outside", () => {
     assert.match(verdict({ authorAssociation: "CONTRIBUTOR" }).rules[0]!.failed[0]!, /outside contributor \(CONTRIBUTOR\)/);
@@ -179,8 +172,11 @@ describe("guards (R-9): a guard at any level blocks", () => {
 });
 
 describe("rule files", () => {
-  test("a rule needs paths or dependencyBump; unknown keys, duplicates and bad ids are refused; a bad file adds no rule", () => {
-    assert.match(autoMergeFileErrors({ rules: [{ id: "x", maxFiles: 3 }] })[0]!, /neither paths nor dependencyBump/);
+  test("any one condition is enough, none is refused: a rule that lets in every PR says so", () => {
+    for (const c of [{ paths: ["**"] }, { authors: ["alice"] }, { labels: ["auto"] }, { maxFiles: 3 }, { maxChangedLines: 5 }]) assert.deepEqual(autoMergeFileErrors({ rules: [{ id: "x", ...c }] }), [], JSON.stringify(c));
+    for (const c of [{}, { withoutReview: true }, { outsideContributors: true, mode: "act", description: "all" }]) assert.match(autoMergeFileErrors({ rules: [{ id: "x", ...c }] })[0]!, /sets no condition/, JSON.stringify(c));
+  });
+  test("unknown keys, duplicates and bad ids are refused; a bad file adds no rule", () => {
     assert.ok(autoMergeFileErrors({ rules: [{ id: "x", paths: ["**"], approve: true }] }).length > 0);
     assert.match(autoMergeFileErrors({ rules: [{ id: "x", paths: ["a"] }, { id: "x", paths: ["b"] }] })[0]!, /appears twice/);
     assert.ok(autoMergeFileErrors({ rules: [{ id: "bad id", paths: ["a"] }] }).length > 0);
@@ -194,33 +190,46 @@ describe("rule files", () => {
 });
 
 describe("withoutReview (Q-101)", () => {
-  const BUMP = { id: "bump", withoutReview: true, dependencyBump: true, paths: ["go.mod", "go.sum"], authors: ["dependabot[bot]"], outsideContributors: true };
+  const BUMP = { id: "bump", withoutReview: true, paths: ["go.mod", "go.sum"], authors: ["dependabot[bot]"], outsideContributors: true };
   const bump = set(file([BUMP]));
   const f = {
     author: "dependabot[bot]",
     authorAssociation: "NONE",
     paths: ["go.mod", "go.sum"],
     review: { conclusion: "skipped" as const, important: 0, needsHuman: 0, openThreads: 0 },
-    unreviewed: { problems: [] },
+    unreviewed: { commits: [{ sha: "a".repeat(40), author: "dependabot[bot]", committer: "web-flow", verified: true }], total: 1, problems: [] as string[] },
   };
-  test("only for a dependency bump by named bots", () => {
-    assert.deepEqual(autoMergeFileErrors({ rules: [BUMP] }), []);
-    for (const bad of [{ dependencyBump: false }, { dependencyBump: undefined }, { authors: undefined }, { authors: ["alice"] }, { authors: ["dependabot[bot]", "alice"] }]) {
-      const r = JSON.parse(JSON.stringify({ ...BUMP, ...bad })) as unknown;
-      assert.match(autoMergeFileErrors({ rules: [r] })[0]!, /sets withoutReview/, JSON.stringify(bad));
-    }
+  const by = (author: string, verified = true) => ({ ...f.unreviewed, commits: [{ sha: "a".repeat(40), author, committer: author, verified }] });
+  test("combines with any conditions: other files, people, labels, no authors at all", () => {
+    const eligible = (r: object, o: Partial<AutoMergeFacts>) => {
+      assert.deepEqual(autoMergeFileErrors({ rules: [{ id: "x", withoutReview: true, ...r }] }), []);
+      return verdict({ ...f, ...o }, set(file([{ id: "x", withoutReview: true, ...r }]))).eligible;
+    };
+    const alice = { author: "alice", authorAssociation: "MEMBER", unreviewed: by("alice") };
+    assert.equal(eligible({ paths: ["docs/**"] }, { ...alice, paths: ["docs/a.md"] }), true);
+    assert.equal(eligible({ paths: ["docs/**"] }, { ...alice, paths: ["docs/a.md", "main.go"] }), false);
+    assert.equal(eligible({ authors: ["alice"], maxFiles: 1 }, { ...alice, paths: ["main.go"] }), true);
+    assert.equal(eligible({ labels: ["auto"] }, { ...alice, labels: ["auto"], paths: ["main.go"] }), true);
+    assert.equal(eligible({ paths: ["package.json", "package-lock.json"], authors: ["renovate[bot]"], outsideContributors: true }, { author: "renovate[bot]", paths: ["package.json"], unreviewed: by("renovate[bot]") }), true);
+    assert.equal(eligible({ labels: ["auto"] }, { labels: ["auto"], paths: ["main.go"] }), false, "an outside contributor still needs the rule to say so");
   });
-  test("passes without a successful review once the commits and files were checked; never where nobody checked", () => {
+  test("its authors hold for the commits too; without authors nobody's commits are asked about", () => {
     assert.equal(verdict(f, bump).eligible, true);
-    const { unreviewed: _, ...unchecked } = f;
-    assert.match(autoMergeLine(verdict(unchecked, bump)), /were not checked here/);
-    assert.match(autoMergeLine(verdict({ ...f, unreviewed: { problems: ["commit abc is by mallory"] } }, bump)), /by mallory/);
+    assert.match(autoMergeLine(verdict({ ...f, unreviewed: by("mallory") }, bump)), /is by mallory, not in the rule's authors/);
+    assert.match(autoMergeLine(verdict({ ...f, unreviewed: by("dependabot[bot]", false) }, bump)), /no signature/);
+    const any = set(file([{ id: "any", withoutReview: true, paths: ["go.mod", "go.sum"], outsideContributors: true }]));
+    assert.equal(verdict({ ...f, unreviewed: by("mallory", false) }, any).eligible, true);
+  });
+  test("never passes where the commits were not read, or something else speaks against it", () => {
+    const { unreviewed: _, ...unread } = f;
+    assert.match(autoMergeLine(verdict(unread, bump)), /were not read here/);
+    assert.match(autoMergeLine(verdict({ ...f, unreviewed: { ...f.unreviewed, problems: ["required CI (e2e) was skipped"] } }, bump)), /e2e\) was skipped/);
   });
   test("drops the review's result for that rule alone; every other blocker stays", () => {
-    const both = set(file([{ id: "deps", dependencyBump: true, outsideContributors: true, mode: "act" }, BUMP]));
+    const both = set(file([{ id: "deps", paths: ["go.mod", "go.sum"], outsideContributors: true, mode: "act" }, BUMP]));
     assert.equal(verdict(f, both).rule!.id, "bump", "the act rule needs a review");
     assert.equal(verdict({ ...f, review: { ...f.review, conclusion: "success" } }, both).rule!.id, "deps");
-    assert.match(verdict({ ...f, unreviewed: { problems: ["x"] } }, both).blockers.join(), /completed skipped/);
+    assert.match(verdict({ ...f, unreviewed: { ...f.unreviewed, problems: ["x"] } }, both).blockers.join(), /completed skipped/);
     for (const o of [{ ci: "pending" }, { ci: undefined }, { review: { ...f.review, openThreads: 1 } }, { never: { extra: ["go.mod"] } }]) assert.equal(verdict({ ...f, ...o }, bump).eligible, false, JSON.stringify(o));
   });
 });

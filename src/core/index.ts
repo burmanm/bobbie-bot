@@ -39,7 +39,7 @@ export * from "./review-diff.ts";
 export * from "./rules.ts";
 export * from "./guards.ts";
 export * from "./automerge.ts";
-export * from "./dependency-pr.ts";
+export * from "./commit-authors.ts";
 export * from "./pr-state.ts";
 export * from "./console.ts";
 export * from "./console-html.ts";

@@ -41,7 +41,6 @@ export interface ComparedFile {
 
 /** What `head` adds to `base` since their merge base (GitHub's three-dot comparison). */
 export interface Comparison {
-  mergeBaseSha: string;
   totalCommits: number;
   commits: CommitFact[];
   files: ComparedFile[];
@@ -455,7 +454,6 @@ export class Github {
     }>("GET", `${this.base()}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`))!;
     if (r.merge_base_commit?.sha === undefined) throw new Error(`compare ${base.slice(0, 7)}...${head.slice(0, 7)}: no merge base`);
     return {
-      mergeBaseSha: r.merge_base_commit.sha,
       totalCommits: r.total_commits ?? -1,
       commits: (r.commits ?? []).map((c) => ({ sha: c.sha, author: c.author?.login, committer: c.committer?.login, verified: c.commit?.verification?.verified === true })),
       files: (r.files ?? []).map((f) => ({

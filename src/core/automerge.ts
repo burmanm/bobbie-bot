@@ -22,13 +22,7 @@
  *     maxFiles: 10
  *     maxChangedLines: 200
  *   - id: dependabot-go
- *     dependencyBump: true    # every changed path is a dependency file
- *     authors: ["dependabot[bot]"]
- *     outsideContributors: true
- *     labels: ["dependencies"]
- *   - id: dependabot-go-unreviewed
  *     withoutReview: true     # no review needed; see below
- *     dependencyBump: true
  *     paths: ["go.mod", "go.sum"]
  *     authors: ["dependabot[bot]"]
  *     outsideContributors: true
@@ -48,24 +42,25 @@
  *   still open (the bot's earlier findings not verified fixed, and people's
  *   unresolved threads), or required CI did not pass (Q-73).
  *
- * A rule's conditions: every changed path matches its `paths` (or, with
- * `dependencyBump`, the dependency files), at most `maxFiles` files and
+ * A rule's conditions: every changed path matches its `paths`, at most `maxFiles` files and
  * `maxChangedLines` added plus removed lines, the author in `authors`, every
  * label in `labels`, and an outside contributor only with
- * `outsideContributors: true` (C-4). A rule must set `paths` or
- * `dependencyBump`: the mechanical limit on what it lets in (Q-72).
+ * `outsideContributors: true` (C-4). Each is optional, but a rule sets at
+ * least one of the others, so that none lets in every PR by oversight
+ * (Q-72). What a rule allows is only what it says: no kind of file or change
+ * is treated specially here.
  *
  * `withoutReview: true` (Q-101) drops one blocker for that rule alone, that
  * the review completed as `success`. Everything else still holds: guards,
- * never-eligible files, required CI, and every thread left open on the PR. It is accepted only together with `dependencyBump: true` and
- * `authors` naming bot accounts, and it passes only when the caller checked
- * what stands in for the review (`AutoMergeFacts.unreviewed`,
- * core/dependency-pr.ts): who made each commit, and what changed inside the
- * dependency files. The review job does not check that, so there such a rule
- * never passes; the PR state job does.
+ * never-eligible files, required CI, and every thread left open on the PR.
+ * Its `authors` then apply to every commit too (core/commit-authors.ts),
+ * since the PR's author does not show who pushed to the branch. The review
+ * job does not read the commits (`AutoMergeFacts.unreviewed`), so there such
+ * a rule never passes; the PR state job does.
  */
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
+import { type CommitFact, commitProblems } from "./commit-authors.ts";
 import { type GuardSet, matchGuards } from "./guards.ts";
 import { globToRegExp } from "./skip.ts";
 
@@ -84,7 +79,6 @@ export const AutoMergeRule = Type.Object(
     description: Type.Optional(Type.String({ maxLength: 300 })),
     mode: Type.Optional(Type.Enum(AUTOMERGE_MODES)),
     paths: Type.Optional(Type.Array(Text, { minItems: 1, maxItems: MAX_LIST })),
-    dependencyBump: Type.Optional(Type.Boolean()),
     maxFiles: Type.Optional(Type.Integer({ minimum: 1, maximum: 10_000 })),
     maxChangedLines: Type.Optional(Type.Integer({ minimum: 1, maximum: 1_000_000 })),
     authors: Type.Optional(Type.Array(Text, { minItems: 1, maxItems: MAX_LIST })),
@@ -118,6 +112,9 @@ export interface RuleInput {
   parseError?: string;
 }
 
+/** What limits a rule; it sets at least one (Q-72). */
+const CONDITIONS = ["paths", "authors", "labels", "maxFiles", "maxChangedLines"] as const;
+
 /** Schema errors of a parsed `automerge.yaml`, empty when it is valid. */
 export function autoMergeFileErrors(value: unknown): string[] {
   const errors = [...Value.Errors(AutoMergeFile, value)].map((e) => `${e.instancePath || "/"}: ${e.message}`);
@@ -126,11 +123,7 @@ export function autoMergeFileErrors(value: unknown): string[] {
   for (const r of (value as AutoMergeFile).rules) {
     if (seen.has(r.id)) return [`rule id ${r.id} appears twice`];
     seen.add(r.id);
-    if (r.paths === undefined && r.dependencyBump !== true) return [`rule ${r.id} sets neither paths nor dependencyBump: every rule needs a mechanical limit on what it lets in (R-10)`];
-    if (r.withoutReview === true) {
-      if (r.dependencyBump !== true) return [`rule ${r.id} sets withoutReview without dependencyBump: only a dependency bump may merge without a review (Q-101)`];
-      if (r.authors === undefined || !r.authors.every((a) => /^[^[\]]+\[bot\]$/i.test(a))) return [`rule ${r.id} sets withoutReview, so authors must name bot accounts only, such as dependabot[bot] (Q-101)`];
-    }
+    if (CONDITIONS.every((c) => r[c] === undefined)) return [`rule ${r.id} sets no condition, so it would let in every PR: set at least one of ${CONDITIONS.join(", ")} (Q-72)`];
   }
   return [];
 }
@@ -201,8 +194,6 @@ export interface AutoMergeFacts {
   paths?: readonly string[];
   /** Files in the diff, and added plus removed lines. */
   size?: { files: number; changedLines: number };
-  /** The dependency files of a bump, the skip configuration's list. */
-  dependencyPaths: readonly string[];
   never: NeverEligibleOptions;
   /** What the gate knew about CI (C-9); undefined when no gate ran. */
   ci?: string | undefined;
@@ -217,11 +208,11 @@ export interface AutoMergeFacts {
     problems?: readonly string[];
   };
   /**
-   * What stands in for a review under a `withoutReview` rule: problems found
-   * in the commits and the dependency files, empty when both were checked
-   * and are fine. Undefined: not checked, so no such rule passes.
+   * For `withoutReview` rules: the PR's commits (`total` is GitHub's count),
+   * and whatever else speaks against merging without a review. Undefined:
+   * not read, so no such rule passes.
    */
-  unreviewed?: { problems: readonly string[] };
+  unreviewed?: { commits: readonly CommitFact[]; total: number; problems: readonly string[] };
 }
 
 const Placed = { id: Type.String(), level: Type.Enum(AUTOMERGE_LEVELS), source: Type.String() };
@@ -271,7 +262,6 @@ export function evaluateAutoMerge(rules: RuleSet, guards: GuardSet, f: AutoMerge
   if (f.ci !== "passed") blockers.push(f.ci === undefined ? "no CI result from the gate" : `required CI is ${f.ci}, not passed`);
 
   const outside = f.authorAssociation === undefined || !(INSIDE_ASSOCIATIONS as readonly string[]).includes(f.authorAssociation.toUpperCase());
-  const depRes = f.dependencyPaths.map(globToRegExp);
   const labels = new Set(f.labels.map(lower));
   const results = rules.rules.map((rule) => {
     const failed: string[] = [];
@@ -280,10 +270,6 @@ export function evaluateAutoMerge(rules: RuleSet, guards: GuardSet, f: AutoMerge
         const res = rule.paths.map(globToRegExp);
         const out = paths.filter((p) => !res.some((re) => re.test(p)));
         if (out.length > 0) failed.push(`${out.slice(0, 3).join(", ")}${out.length > 3 ? ` and ${out.length - 3} more` : ""} outside its paths`);
-      }
-      if (rule.dependencyBump === true) {
-        const out = paths.filter((p) => !depRes.some((re) => re.test(p)));
-        if (out.length > 0) failed.push(`${out.slice(0, 3).join(", ")}${out.length > 3 ? ` and ${out.length - 3} more` : ""} not a dependency file`);
       }
       if (paths.length === 0) failed.push("no changed files");
     } else {
@@ -297,7 +283,11 @@ export function evaluateAutoMerge(rules: RuleSet, guards: GuardSet, f: AutoMerge
       if (missing.length > 0) failed.push(`missing label ${missing.join(", ")}`);
     }
     if (outside && rule.outsideContributors !== true) failed.push(`author is an outside contributor (${f.authorAssociation ?? "association unknown"})`);
-    if (rule.withoutReview === true) failed.push(...(f.unreviewed === undefined ? ["withoutReview: the commits and dependency files were not checked here (the PR state job does)"] : f.unreviewed.problems));
+    if (rule.withoutReview === true) {
+      const u = f.unreviewed;
+      if (u === undefined) failed.push("withoutReview: the commits were not read here (the PR state job does)");
+      else failed.push(...(rule.authors === undefined ? [] : commitProblems(rule.authors, f.headSha, u.commits, u.total)), ...u.problems);
+    }
     return { id: rule.id, level: rule.level, source: rule.source, mode: rule.mode ?? "shadow", eligible: failed.length === 0, failed };
   });
   // The review's result stops every rule but one that opted out of it (Q-101).

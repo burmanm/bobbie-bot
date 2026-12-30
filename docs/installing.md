@@ -1089,16 +1089,19 @@ rules:
     maxFiles: 10
     maxChangedLines: 200
   - id: dependabot-go
-    dependencyBump: true         # only dependency files change
+    paths: ["go.mod", "go.sum"]
     authors: ["dependabot[bot]"]
     outsideContributors: true
 ```
 
-(Dependabot without a model review: [below](#dependabot-and-go-modules).)
-
-- A rule needs `paths` or `dependencyBump`. Optional: `maxFiles`,
-  `maxChangedLines`, `authors`, `labels` (all required),
-  `outsideContributors`, `mode` (`shadow`, the default, or `act`).
+- Conditions, all of which must hold: `paths`, `authors` (any of them),
+  `labels` (all of them), `maxFiles`, `maxChangedLines`. Use any
+  combination, but at least one. `outsideContributors: true` lets in
+  authors without write access; `mode` is `shadow` (the default) or `act`.
+- A rule means what it says and no more: no kind of file or change is
+  treated specially. `paths` looks at names, not at what changed inside.
+- `withoutReview: true` lets a rule pass with no model review
+  ([below](#merging-without-a-review)).
 - Whatever the rules say, a PR is not eligible when: it changes
   `.github/`, `.review/`, any `REVIEW.md`, `AGENTS.md`, `CLAUDE.md`
   or `CODEOWNERS`, or the agent directory; a
@@ -1223,38 +1226,38 @@ Limits:
 - `GITHUB_TOKEN` cannot approve a PR that `github-actions[bot]` opened. Such
   a PR goes to people.
 
-### Dependabot and Go modules
+### Merging without a review
 
 Dependabot has no write access, so its PRs get no automatic review, and a
-rule needs one unless it says otherwise. This rule merges a bump of Go
-modules that passed all of CI, with no review (Q-101). On the default branch, in
-`.review/automerge.yaml`:
+rule needs one unless it says `withoutReview: true` (Q-101). It works with any
+conditions. This rule merges a bump of Go modules that passed all of CI. On
+the default branch, in `.review/automerge.yaml`:
 
 ```yaml
 rules:
   - id: dependabot-go-modules
     mode: shadow                    # act: approve and merge
-    withoutReview: true             # needs dependencyBump and bot authors
-    dependencyBump: true
+    withoutReview: true
     paths: ["go.mod", "go.sum"]     # at any depth; "/go.mod" for the root only
     authors: ["dependabot[bot]"]
     outsideContributors: true       # GitHub counts Dependabot as one
 ```
 
-In place of the review the job checks that:
+Besides the rule's own conditions, the job checks that:
 
-- every commit is Dependabot's own, committed by GitHub and signed;
-- only `go.mod` and `go.sum` files changed, and in `go.mod` only `require`,
-  `go` and `toolchain` lines. A `replace` that was already there may stay;
-  adding, changing or removing one sends the PR to people;
+- with `authors`, every commit is by a listed account and has a signature
+  GitHub verified, not only the PR (Q-106). To let people add a fix to
+  Dependabot's branch, list them too; their commits must be signed.
+  Without `authors`, commits are not looked at;
 - all CI on this head passed and at least one check really ran; with names in
   `state.require`, each of those ran (*skipped* does not count) and no other
   check failed;
 - no thread is open, no [guard](#central-rules) matches, and no review of
   this head is still running.
 
-A push to Dependabot's branch by anyone else ends it: the PR goes to
-people. Leave the rule in `shadow` first. The job summary then says
+A push to Dependabot's branch by anyone not listed ends it: the PR goes to
+people. What changed inside a file is not checked: any line of `go.mod` may
+change, a `replace` included. Leave the rule in `shadow` first. The job summary then says
 "eligible under rule dependabot-go-modules (…, shadow)" for each PR it would
 have merged. Change `mode` to `act` in a reviewed PR.
 

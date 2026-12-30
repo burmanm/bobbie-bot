@@ -112,7 +112,7 @@ import { loadMethod, type Method } from "./method.ts";
 import { buildReview, failureCommentBody, recheckReplyBody } from "./publish.ts";
 import { derivePriorState, openPriorFindings, ownThreads, type PriorFinding, type PriorState } from "./prior.ts";
 import { isValidRecheck, type Recheck, RECHECK_TOOLS, REVIEWER_TOOLS, VERIFIER_TOOLS } from "./tools.ts";
-import { DEFAULT_DEPENDENCY_PATHS, dependencyLabelNote, dependencyOnlySkip, type SkipDecision, skipBeforeDiff } from "./skip.ts";
+import { dependencyLabelNote, dependencyOnlySkip, type SkipDecision, skipBeforeDiff } from "./skip.ts";
 
 export interface ReviewRunOptions {
   platform: Platform;
@@ -375,7 +375,6 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
           authorAssociation: pr.authorAssociation,
           labels: pr.labels,
           ...(changed === undefined ? {} : { paths: changed.paths, size: { files: changed.files, changedLines: changed.changedLines } }),
-          dependencyPaths: config?.skip.dependencies.paths ?? DEFAULT_DEPENDENCY_PATHS,
           never: {
             ...(o.autoMerge?.agentDirPath === undefined ? {} : { agentDirPath: o.autoMerge.agentDirPath }),
             ...(settings.reviewBot.autoMerge?.neverEligible === undefined ? {} : { extra: settings.reviewBot.autoMerge.neverEligible }),

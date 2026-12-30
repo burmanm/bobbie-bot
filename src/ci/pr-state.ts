@@ -23,14 +23,10 @@ import {
   approvalBody,
   autoMergeCommitBody,
   autoMergeLine,
-  commitProblems,
   decidePrState,
   DEFAULT_HUMAN_LABEL,
-  type DependencyFileFact,
-  dependencyFileProblems,
   evaluateAutoMerge,
   type GuardSet,
-  needsContent,
   ownAutoMergeHead,
   parseAutoMergeCheckText,
   type PrStateDecision,
@@ -43,9 +39,8 @@ import { type BotConfigYaml, parseBotConfigYaml } from "../pipeline/config.ts";
 import { hasAutoMergeRules, loadAutoMergeRules, loadGuards } from "../pipeline/guards.ts";
 import { type Knowledge, knowledgeFile, type Rules } from "../pipeline/knowledge.ts";
 import { parseCommentHead } from "../pipeline/prior.ts";
-import { DEFAULT_DEPENDENCY_PATHS } from "../pipeline/skip.ts";
 import { allRequiredChecks, type CheckRunFact, type CiFacts, type CiWaitConfig, evaluateAll, evaluateCi, nameList, OWN_CHECK_PREFIX, parseCiRequire, readAllCiFacts } from "./ci-wait.ts";
-import { COMPARE_MAX_FILES, type Comparison, type Github, GithubError } from "./github.ts";
+import { COMPARE_MAX_FILES, type Github, GithubError } from "./github.ts";
 
 export const MERGE_METHODS = ["squash", "merge"] as const;
 export type MergeMethod = (typeof MERGE_METHODS)[number];
@@ -210,7 +205,6 @@ interface Base {
   /** Every check the branch itself requires. */
   branchRequired: string[];
   mergeMethod?: MergeMethod;
-  dependencyPaths: readonly string[];
   /** Undefined when no level has an `automerge.yaml`. */
   rules?: RuleSet;
   guards: GuardSet;
@@ -255,7 +249,6 @@ async function readBase(gh: Github, ref: string, tip: string, i: PrStateInputs, 
     required: require === "all" ? "all" : (require === "required" ? branchRequired : (require as string[])).filter((n) => !n.startsWith(OWN_CHECK_PREFIX)),
     branchRequired,
     ...(mergeMethod === undefined ? {} : { mergeMethod }),
-    dependencyPaths: yaml.skip?.dependencies?.paths ?? settings.skip?.dependencies?.paths ?? DEFAULT_DEPENDENCY_PATHS,
     ...(rules === undefined ? {} : { rules }),
     guards: guardSet,
     problems,
@@ -363,7 +356,6 @@ async function gather(gh: Github, view: PrView, base: Base, baseTip: string, i: 
             size: { files: cmp.files.length, changedLines: cmp.files.reduce((n, f) => n + f.additions + f.deletions, 0) },
           }
         : {}),
-      dependencyPaths: base.dependencyPaths,
       never: {
         ...(i.agentDirPath === undefined ? {} : { agentDirPath: i.agentDirPath }),
         ...(extra === undefined ? {} : { extra }),
@@ -375,7 +367,7 @@ async function gather(gh: Github, view: PrView, base: Base, baseTip: string, i: 
     };
     if (complete && reachable.some((r) => r.withoutReview === true)) {
       const notRun = (ci.notRun ?? []).map((n) => `required CI (${n}) was skipped, which proves nothing without a review`);
-      facts.unreviewed = { problems: [...(await unreviewedProblems(gh, author, headSha, cmp)), ...notRun] };
+      facts.unreviewed = { commits: cmp.commits, total: cmp.totalCommits, problems: notRun };
     }
     verdict = evaluateAutoMerge(base.rules, base.guards, facts);
     verdictLine = complete ? autoMergeLine(verdict) : `not eligible: ${COMPARE_MAX_FILES} or more files changed, more than GitHub lists`;
@@ -421,22 +413,6 @@ async function gather(gh: Github, view: PrView, base: Base, baseTip: string, i: 
     ...(verdict === undefined ? {} : { verdict }),
     ...(verdictLine === undefined ? {} : { verdictLine }),
   };
-}
-
-/** Q-101: who made the commits, and what changed inside the dependency files. */
-async function unreviewedProblems(gh: Github, author: string, headSha: string, cmp: Comparison): Promise<string[]> {
-  const commits = commitProblems(author, headSha, cmp.commits, cmp.totalCommits);
-  const files: DependencyFileFact[] = cmp.files.map((f) => ({ path: f.path, status: f.status }));
-  // Without the contents: is it worth reading them?
-  const cheap = dependencyFileProblems(files.filter((f) => !needsContent(f.path) || f.status !== "modified"));
-  const read = files.filter((f) => needsContent(f.path) && f.status === "modified");
-  if (commits.length > 0 || cheap.length > 0) return [...commits, ...cheap];
-  if (read.length > 20) return [`${read.length} go.mod files changed, more than are checked without a review`];
-  for (const f of read) {
-    f.before = await gh.getFile(f.path, cmp.mergeBaseSha);
-    f.after = await gh.getFile(f.path, headSha);
-  }
-  return dependencyFileProblems(files);
 }
 
 // ---- carrying it out ------------------------------------------------------

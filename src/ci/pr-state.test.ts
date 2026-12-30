@@ -16,14 +16,10 @@ const NEXT = SHA_C;
 const LABEL = "review/human";
 const BOT = "dependabot[bot]";
 
-const GO_MOD = "module example.com/op\n\ngo 1.24.0\n\nrequire k8s.io/api v0.33.0\n";
-const BUMPED = GO_MOD.replace("v0.33.0", "v0.34.0");
-
 const rule = (o: { mode?: string; extra?: string } = {}) => `rules:
   - id: dependabot-go
     mode: ${o.mode ?? "act"}
     withoutReview: true
-    dependencyBump: true
     paths: ["go.mod", "go.sum"]
     authors: ["${BOT}"]
     outsideContributors: true
@@ -56,8 +52,6 @@ function dependabot(o: { rule?: string | undefined } = {}): FakeRepo {
     files: {
       [`.review/review-bot.yaml@${BASE}`]: CONFIG,
       [`.review/automerge.yaml@${BASE}`]: o.rule ?? rule(),
-      [`go.mod@${BASE}`]: GO_MOD,
-      [`go.mod@${HEAD}`]: BUMPED,
     },
     checks: green(HEAD),
     comparisons: { [HEAD]: { commits: [bumpCommit(HEAD)], files: bumpFiles() } },
@@ -118,7 +112,6 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     assert.ok(repo.pulls[7]!.autoMerge);
     repo.pulls[7]!.head = NEXT;
     repo.comparisons![NEXT] = { commits: [bumpCommit(HEAD), { sha: NEXT, author: "mallory", committer: "mallory", verified: true }], files: bumpFiles() };
-    repo.files![`go.mod@${NEXT}`] = BUMPED;
     const pushed = await run(repo, {}, prStateTarget("pull_request_target", { pull_request: { number: 7 } }));
     assert.equal(stateOf(pushed.r), "not-ready");
     assert.equal(repo.pulls[7]!.autoMerge, undefined);
@@ -127,7 +120,7 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     repo.checks!.push(...green(NEXT), review(NEXT, "skipped"));
     const later = await run(repo);
     assert.equal(stateOf(later.r), "human");
-    assert.match(later.r.verdict!, /is by mallory, not dependabot\[bot\]/);
+    assert.match(later.r.verdict!, /is by mallory, not in the rule's authors/);
     assert.equal(repo.pulls[7]!.autoMerge, undefined);
     assert.deepEqual(repo.pulls[7]!.labels, ["dependencies", LABEL]);
   });
@@ -138,7 +131,6 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     await run(repo);
     repo.pulls[7]!.head = NEXT;
     repo.comparisons![NEXT] = { commits: [bumpCommit(NEXT)], files: bumpFiles() };
-    repo.files![`go.mod@${NEXT}`] = BUMPED;
     repo.checks!.push(...green(NEXT));
     assert.match((await run(repo)).r.did.join(), /auto-merge off \(it was for an earlier head\),approved, rule dependabot-go,auto-merge on/);
     assert.ok(repo.pulls[7]!.autoMerge!.body!.endsWith(`head=${NEXT}`));
@@ -160,7 +152,6 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     ["a commit that only claims the bot as its author", (r) => (r.comparisons![HEAD]!.commits[0] = { sha: HEAD, author: BOT, committer: "mallory", verified: true }), /committed by mallory/],
     ["an unsigned commit", (r) => (r.comparisons![HEAD]!.commits[0]!.verified = false), /no signature/],
     ["more commits than were read", (r) => (r.comparisons![HEAD]!.total = 300), /only 1 of 300/],
-    ["a replace directive", (r) => (r.files![`go.mod@${HEAD}`] = `${BUMPED}replace k8s.io/api => github.com/mallory/api v0.34.0\n`), /changes replace/],
     ["a matching guard", (r) => (r.files![`.review/guards.yaml@${BASE}`] = `guards:\n  - id: hold\n    reason: freeze\n    paths: ["go.mod"]\n`), /guard hold/],
     ["an unreadable guard file", (r) => (r.files![`.review/guards.yaml@${BASE}`] = "guards: [}"), /guard unreadable-guard-file/],
     ["shadow mode", (r) => (r.files![`.review/automerge.yaml@${BASE}`] = rule({ mode: "shadow" })), /eligible under rule dependabot-go .*shadow/],
@@ -171,6 +162,35 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     ["a conflict", (r) => (r.pulls[7]!.mergeable = "CONFLICTING"), /./],
     ["a draft", (r) => (r.pulls[7]!.draft = true), /./],
   ];
+  const yes: Array<[string, (r: FakeRepo) => void]> = [
+    ["a file its paths allow is added, whatever is in it", (r) => (r.comparisons![HEAD]!.files[1] = { filename: "sub/go.mod", status: "added" })],
+    [
+      "a listed person's own commit on the bot's branch",
+      (r) => {
+        r.files![`.review/automerge.yaml@${BASE}`] = rule().replace(`["${BOT}"]`, `["${BOT}", "alice"]`);
+        r.comparisons![HEAD]!.commits.unshift({ sha: NEXT, author: "alice", committer: "alice", verified: true });
+      },
+    ],
+    [
+      "a rule on paths alone, for a person's PR",
+      (r) => {
+        r.files![`.review/automerge.yaml@${BASE}`] = `rules:\n  - id: docs\n    mode: act\n    withoutReview: true\n    paths: ["docs/**"]\n`;
+        Object.assign(r.pulls[7]!, { user: { login: "alice" }, association: "MEMBER" });
+        r.comparisons![HEAD] = { commits: [{ sha: HEAD, author: "alice", committer: "alice" }], files: [{ filename: "docs/a.md", status: "modified" }] };
+      },
+    ],
+  ];
+  for (const [what, change] of yes) {
+    test(`merges without a review: ${what}`, async () => {
+      const repo = dependabot();
+      change(repo);
+      const { r } = await run(repo);
+      assert.equal(r.error, undefined);
+      assert.equal(r.decision!.state, "auto-merge", r.verdict);
+      assert.equal(repo.pulls[7]!.state, "merged");
+    });
+  }
+
   for (const [what, change, why] of not) {
     test(`does not merge: ${what}`, async () => {
       for (const protection of [undefined, { main: ["slow"] }]) {
@@ -241,7 +261,6 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     assert.equal(repo.pulls[7]!.autoMerge, undefined);
     repo.pulls[7]!.head = NEXT;
     repo.comparisons![NEXT] = { commits: [bumpCommit(NEXT)], files: bumpFiles() };
-    repo.files![`go.mod@${NEXT}`] = BUMPED;
     repo.checks!.push(...green(NEXT));
     assert.equal(stateOf((await run(repo)).r), "auto-merge");
     assert.deepEqual(oldReview(repo), [["DISMISSED", HEAD], ["APPROVED", NEXT]]);
