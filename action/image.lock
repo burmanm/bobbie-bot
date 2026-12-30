@@ -7,4 +7,4 @@
 # from this commit's action/Dockerfile; the workflow's summary prints the
 # line. With no reference below, the action builds action/Dockerfile in
 # each job instead (pinned and checksum-verified downloads, but downloads).
-ghcr.io/burmanm/review-bot-action@sha256:e5c20d4e8f28c4611240ca24844f3093aab31c4ab8fee8d50143833cc56a6581
+ghcr.io/burmanm/review-bot-action@sha256:a02f507d165e469fcfd2380ed37e524afd0531b9b4ef7b15e952aafe5ef8fa63
