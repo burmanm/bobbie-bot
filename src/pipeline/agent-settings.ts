@@ -128,6 +128,26 @@ export const CiSchema = Type.Object(
   { additionalProperties: false },
 );
 
+/**
+ * The PR state job (R-10 step 5). `label`: the one that hands a PR to people
+ * (Q-18), `review/human` unless set. `require`: the checks that must pass
+ * first, as `ci.require` but never off; unset, `ci.require` decides, and
+ * where that is off the base branch's required checks do. `mergeMethod`:
+ * unset, squash where the repository allows it, else merge. Rebase is not
+ * offered: it records no text, so the job could not tell its own auto-merge
+ * from a person's.
+ */
+export const StateSchema = Type.Object(
+  {
+    label: Type.Optional(Type.String({ minLength: 1, maxLength: 50, pattern: "^[^\\s\\u0000-\\u001f\\u007f][^\\u0000-\\u001f\\u007f]*$" })),
+    require: Type.Optional(
+      Type.Union([Type.Literal("required"), Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { minItems: 1, maxItems: 50 })]),
+    ),
+    mergeMethod: Type.Optional(Type.Enum(["squash", "merge"] as const)),
+  },
+  { additionalProperties: false },
+);
+
 /** C-4, used by the gate job only. */
 export const AuthorizationSchema = Type.Object(
   { label: Type.Optional(Type.String()), lifetime: Type.Optional(Type.Enum(["per-push", "per-pr"] as const)) },
@@ -231,6 +251,7 @@ export const ReviewBotSettings = Type.Object(
     skip: Type.Optional(SkipSchema),
     ci: Type.Optional(CiSchema),
     authorization: Type.Optional(AuthorizationSchema),
+    state: Type.Optional(StateSchema),
     /** ACP agents a role's `acp/<name>` model can name (R-7 step 4); `--acp-config` and `--acp-agent` override one of the same name. */
     acpAgents: Type.Optional(Type.Record(Type.String({ pattern: ACP_AGENT_NAME_RE.source }), AcpAgentSettings)),
     /** Where an Important finding the verifier could neither confirm nor refute goes (S-5, Q-8): a labelled thread (default) or the summary only. */

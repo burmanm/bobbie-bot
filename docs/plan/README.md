@@ -76,7 +76,10 @@ the repository's `REVIEW.md`.
 **P-8 — Comment, never approve.** The bot posts a comment-only review and
 never approves; a bot approval never counts as a human one. Whether open
 findings block a merge is decided by the review process (conversation
-resolution and the review-state workflow), not by the bot.
+resolution and the review-state workflow), not by the bot. A PR that a
+maintainers' rule lets merge without a person is merged by code under that
+rule ([R-10](07-roadmap.md#r-10--auto-merge-rules)), still without an
+approval.
 
 **P-10 — The repository owns what matters.** The bot ships a review
 *method* and no review *guidance*. What to focus on, what not to flag, and
@@ -104,7 +107,7 @@ start.
 | D-7 | Knowledge is always read from the base branch, never from the PR head | [C-3](06-ci-and-security.md#c-3--trust-model) |
 | D-8 | Start with one reviewer plus a verifier; add reviewer fan-out only when the eval harness shows it pays | [S-4](03-review-pipeline.md#s-4--review) |
 | D-9 | Learning runs offline on a schedule, not inside the review job | [L-1](04-learning-loop.md#l-1--shape-of-the-loop) |
-| D-10 | The approval flow (state labels, human review requests, needs-human detector) stays in review-process; the bot honours its contract | [I-1](09-process-integration.md#i-1--what-lives-where) |
+| D-10 | The rules of the approval flow (states, human review requests, needs-human detector) stay in review-process; the bot honours its contract. The application that carries them out lives in this repository (amended 2026-12-30): the PR state job, separate from the review and with permissions of its own | [I-1](09-process-integration.md#i-1--what-lives-where) |
 | D-11 | Deterministic checks live in the repository's CI. The bot proposes them and does not run or host them | [L-5](04-learning-loop.md#l-5--promotion-to-a-deterministic-check) |
 | D-12 | The job that holds secrets never checks out or executes PR code; fork PRs are the main path | [C-4](06-ci-and-security.md#c-4--fork-pull-requests-and-authorization) |
 | D-13 | The review job writes only a workflow artifact; durable records are written by the scheduled harvest job | [A-7](02-architecture.md#a-7--store) |

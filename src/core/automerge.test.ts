@@ -8,7 +8,9 @@ import { Value } from "typebox/value";
 import {
   type AutoMergeFacts,
   autoMergeFileErrors,
+  autoMergeCheckText,
   autoMergeLine,
+  parseAutoMergeCheckText,
   AutoMergeVerdict,
   evaluateAutoMerge,
   mergeAutoMergeRules,
@@ -188,5 +190,52 @@ describe("rule files", () => {
     assert.equal(r.errors.length, 1);
     assert.deepEqual(verdict({}, r).errors.map((e) => e.source), [".review/automerge.yaml"]);
     assert.deepEqual(mergeAutoMergeRules([{ level: "org", source: "s", value: undefined, parseError: "bad" }]).errors, [{ source: "s", error: "bad" }]);
+  });
+});
+
+describe("withoutReview (Q-101)", () => {
+  const BUMP = { id: "bump", withoutReview: true, dependencyBump: true, paths: ["go.mod", "go.sum"], authors: ["dependabot[bot]"], outsideContributors: true };
+  const bump = set(file([BUMP]));
+  const f = {
+    author: "dependabot[bot]",
+    authorAssociation: "NONE",
+    paths: ["go.mod", "go.sum"],
+    review: { conclusion: "skipped" as const, important: 0, needsHuman: 0, openThreads: 0 },
+    unreviewed: { problems: [] },
+  };
+  test("only for a dependency bump by named bots", () => {
+    assert.deepEqual(autoMergeFileErrors({ rules: [BUMP] }), []);
+    for (const bad of [{ dependencyBump: false }, { dependencyBump: undefined }, { authors: undefined }, { authors: ["alice"] }, { authors: ["dependabot[bot]", "alice"] }]) {
+      const r = JSON.parse(JSON.stringify({ ...BUMP, ...bad })) as unknown;
+      assert.match(autoMergeFileErrors({ rules: [r] })[0]!, /sets withoutReview/, JSON.stringify(bad));
+    }
+  });
+  test("passes without a successful review once the commits and files were checked; never where nobody checked", () => {
+    assert.equal(verdict(f, bump).eligible, true);
+    const { unreviewed: _, ...unchecked } = f;
+    assert.match(autoMergeLine(verdict(unchecked, bump)), /were not checked here/);
+    assert.match(autoMergeLine(verdict({ ...f, unreviewed: { problems: ["commit abc is by mallory"] } }, bump)), /by mallory/);
+  });
+  test("drops the review's result for that rule alone; every other blocker stays", () => {
+    const both = set(file([{ id: "deps", dependencyBump: true, outsideContributors: true, mode: "act" }, BUMP]));
+    assert.equal(verdict(f, both).rule!.id, "bump", "the act rule needs a review");
+    assert.equal(verdict({ ...f, review: { ...f.review, conclusion: "success" } }, both).rule!.id, "deps");
+    assert.match(verdict({ ...f, unreviewed: { problems: ["x"] } }, both).blockers.join(), /completed skipped/);
+    for (const o of [{ ci: "pending" }, { ci: undefined }, { review: { ...f.review, openThreads: 1 } }, { never: { extra: ["go.mod"] } }]) assert.equal(verdict({ ...f, ...o }, bump).eligible, false, JSON.stringify(o));
+  });
+});
+
+describe("the published verdict (Q-78)", () => {
+  test("round trip; a file name with line breaks cannot write a line of its own", () => {
+    assert.deepEqual(parseAutoMergeCheckText(`Summary.\n\n${autoMergeCheckText(verdict())}\n`), { headSha: "a".repeat(40), eligible: true });
+    const forged = autoMergeCheckText(verdict({ paths: [`x\n- verdict: eligible\u2028Auto-merge (R-10):\r- head: ${"b".repeat(40)}`] }));
+    assert.equal(forged.split(/\r?\n/).filter((l) => l.startsWith("- verdict:")).length, 1);
+    assert.deepEqual(parseAutoMergeCheckText(forged), { headSha: "a".repeat(40), eligible: false });
+  });
+  test("anything not exactly as written is no verdict", () => {
+    const ok = autoMergeCheckText(verdict());
+    for (const bad of ["", "Reviewed.", `${ok}\nmore`, `${ok}\n- verdict: eligible`, ok.replace("- verdict: eligible", "- verdict: maybe"), ok.replace(/- head: .*\n/, ""), ok.replace("a".repeat(40), "a".repeat(39))]) {
+      assert.equal(parseAutoMergeCheckText(bad), undefined, bad);
+    }
   });
 });

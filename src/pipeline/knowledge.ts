@@ -114,11 +114,13 @@ export function readInside(root: string, rel: string): string | undefined {
   return readFileSync(real, "utf8");
 }
 
-function file(path: string, source: KnowledgeFile["source"], text: string, origin?: string): KnowledgeFile {
+export function knowledgeFile(path: string, source: KnowledgeFile["source"], text: string, origin?: string): KnowledgeFile {
   const f: KnowledgeFile = { path, source, text, sha256: createHash("sha256").update(text, "utf8").digest("hex") };
   if (origin !== undefined) f.origin = origin;
   return f;
 }
+
+const file = knowledgeFile;
 
 function guidelineNames(root: string): string[] {
   const dir = join(root, ".review");

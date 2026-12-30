@@ -64,6 +64,9 @@ export interface CheckRunFact {
   status: string;
   conclusion: string | null;
   completedAt?: string;
+  id?: number;
+  /** The output's summary, on `ai-review/*` runs only. */
+  summary?: string;
 }
 
 export interface StatusFact {
@@ -96,6 +99,8 @@ export interface CiState {
   failed: string[];
   /** Pending or not yet reported. */
   pending: string[];
+  /** Passed names with no result that ran: every one was skipped or neutral. Absent when there is none. */
+  notRun?: string[];
   /** Latest completion time among the required checks, once none is pending or one failed. */
   completedAt?: string;
 }
@@ -139,24 +144,29 @@ export function evaluateCi(required: readonly string[], facts: CiFacts): CiState
   let completedAt: string | undefined;
   for (const name of names) {
     const results: One[] = [];
+    let ran = false;
     for (const c of facts.checkRuns) {
       if (c.name !== name) continue;
       results.push(fromConclusion(c.status, c.conclusion));
+      ran ||= c.conclusion === "success";
       if (c.status === "completed") completedAt = later(completedAt, c.completedAt);
     }
     for (const s of facts.statuses) {
       if (s.context !== name) continue;
       results.push(fromStatus(s.state));
+      ran ||= s.state === "success";
       if (s.state !== "pending") completedAt = later(completedAt, s.updatedAt);
     }
     // Several runs of one workflow on a SHA (re-runs, push and pull_request): the newest decides.
     const run = facts.workflowRuns.filter((w) => w.name === name).sort((a, b) => b.id - a.id)[0];
     if (run !== undefined) {
       results.push(fromConclusion(run.status, run.conclusion));
+      ran ||= run.conclusion === "success";
       if (run.status === "completed") completedAt = later(completedAt, run.updatedAt);
     }
     const r: One = results.length === 0 ? "pending" : results.includes("failed") ? "failed" : results.includes("pending") ? "pending" : "passed";
     out[r].push(name);
+    if (r === "passed" && !ran) (out.notRun ??= []).push(name);
   }
   out.state = out.failed.length > 0 ? "failed" : out.pending.length > 0 ? "pending" : "passed";
   if (out.state !== "pending" && completedAt !== undefined) out.completedAt = completedAt;
@@ -169,8 +179,12 @@ export function evaluateCi(required: readonly string[], facts: CiFacts): CiState
  * `ai-review/*` check. A required check's expected app is not compared.
  */
 export async function requiredChecks(gh: Github, branch: string): Promise<string[]> {
-  const names = [...(await gh.getBranchRequiredChecks(branch)), ...(await gh.getRulesetRequiredChecks(branch))];
-  return [...new Set(names)].filter((n) => !n.startsWith(OWN_CHECK_PREFIX)).sort();
+  return (await allRequiredChecks(gh, branch)).filter((n) => !n.startsWith(OWN_CHECK_PREFIX));
+}
+
+/** Every required status check of the branch, `ai-review/*` ones too. */
+export async function allRequiredChecks(gh: Github, branch: string): Promise<string[]> {
+  return [...new Set([...(await gh.getBranchRequiredChecks(branch)), ...(await gh.getRulesetRequiredChecks(branch))])].sort();
 }
 
 /** The names `require` stands for on this PR. */
@@ -183,8 +197,13 @@ export async function resolveRequired(gh: Github, require: CiWaitConfig["require
 /** Reads the facts for `required` on `sha` and evaluates them. */
 export async function collectCi(gh: Github, sha: string, required: readonly string[], log: (line: string) => void): Promise<CiState> {
   if (required.length === 0) return evaluateCi([], { checkRuns: [], statuses: [], workflowRuns: [] });
+  return evaluateCi(required, await readCiFacts(gh, sha, required, log));
+}
+
+/** Every check run and commit status of `sha`, and its workflow runs when one of `names` is neither. */
+export async function readCiFacts(gh: Github, sha: string, names: readonly string[], log: (line: string) => void): Promise<CiFacts> {
   const facts: CiFacts = { checkRuns: await gh.listCheckRuns(sha), statuses: await gh.listStatuses(sha), workflowRuns: [] };
-  if (unmatchedNames(required, facts).length > 0) {
+  if (unmatchedNames(names, facts).length > 0) {
     try {
       facts.workflowRuns = await gh.listWorkflowRuns(sha);
     } catch (e) {
@@ -192,7 +211,7 @@ export async function collectCi(gh: Github, sha: string, required: readonly stri
       log(`could not list workflow runs (needs actions: read): ${e instanceof Error ? e.message : String(e)}`);
     }
   }
-  return evaluateCi(required, facts);
+  return facts;
 }
 
 /** Up to `max` names, then "and N more". */

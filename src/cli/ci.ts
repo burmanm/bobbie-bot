@@ -14,6 +14,8 @@
  *   review-bot fetch-rules      copy the central rules for one repository from
  *                               the rules repository's default branch or a
  *                               pinned commit (R-9)
+ *   review-bot pr-state         hand PRs over to people, or merge the ones a
+ *                               rule lets merge (R-10 step 5)
  *
  * The GitHub token comes from GH_TOKEN (or GITHUB_TOKEN) and is never
  * printed. Exit codes: 0 done, 1 failed, 2 usage error.
@@ -24,20 +26,22 @@ import { parseArgs } from "node:util";
 import { completeIfUnfinished } from "../ci/check.ts";
 import { CI_ON_FAILURE, type CiOnFailure, parseCiRequire, parseCiTimeout } from "../ci/ci-wait.ts";
 import { DEFAULT_AUTH_LABEL, type GateInputs, type GateResult, gateEventFrom, layerGateInputs, type WaitingInfo, LIFETIMES, type LabelLifetime, runGate } from "../ci/gate.ts";
-import { BOT_VERSION, FINGERPRINT_VERSION, gateRunRecord, PI_PINNED_VERSION, safeSummary, type RunRecord, type WaitingInput } from "../core/index.ts";
+import { BOT_VERSION, DEFAULT_HUMAN_LABEL, FINGERPRINT_VERSION, gateRunRecord, PI_PINNED_VERSION, safeSummary, type RunRecord, type WaitingInput } from "../core/index.ts";
 // Directly, not through pipeline/index.ts: the gate does not load pi (F-7).
 import { type AgentSettings, ConfigError, readAgentSettings } from "../pipeline/agent-settings.ts";
 import { Github, type Fetch } from "../ci/github.ts";
 import { unpackSnapshot } from "../ci/snapshot.ts";
 import { fetchAgentDir } from "../ci/agent-dir.ts";
 import { fetchRules } from "../ci/rules.ts";
+import { type PrStateInputs, prStateTarget, resultLine, runPrState } from "../ci/pr-state.ts";
+import { loadRules } from "../pipeline/knowledge.ts";
 import { unpackTarGz } from "../ci/tar.ts";
 import type { Io } from "./main.ts";
 
 /** The one top-level entry of the setup job's archive (action/run.sh `setup`). */
 export const AGENT_ARCHIVE_TOP = "agent";
 
-export const CI_COMMANDS = ["gate", "complete-check", "remove-label", "unpack-snapshot", "fetch-agent-dir", "unpack-agent-dir", "fetch-rules"] as const;
+export const CI_COMMANDS = ["gate", "complete-check", "remove-label", "unpack-snapshot", "fetch-agent-dir", "unpack-agent-dir", "fetch-rules", "pr-state"] as const;
 export type CiCommand = (typeof CI_COMMANDS)[number];
 
 export const CI_USAGE = `CI commands (used by the action; see docs/installing.md):
@@ -61,6 +65,17 @@ export const CI_USAGE = `CI commands (used by the action; see docs/installing.md
                   rules repository o/rules at the default branch's head, or
                   at the pinned commit SHA, with rules.json naming the
                   commit; never from a PR (R-9)
+  review-bot pr-state [--repo o/r] [--event-name N] [--event-path F] [--pr N]
+                  [--name main] [--agent-dir D] [--agent-dir-path P]
+                  [--rules-dir D] [--label ${DEFAULT_HUMAN_LABEL}]
+                  [--require required|NAMES] [--dry-run]
+                  The PR state job (R-10): labels a PR for people once CI
+                  passed and the bots are done, and merges one that an
+                  automerge.yaml rule with mode: act lets merge. Looks at the
+                  PR the event names, else at every open PR. --require: the
+                  checks that must have passed; .review/review-bot.yaml
+                  (state.require, else ci.require) goes over it. --dry-run
+                  changes nothing
 
 Defaults come from the Actions environment (GITHUB_REPOSITORY,
 GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_OUTPUT, GITHUB_API_URL). The
@@ -82,6 +97,7 @@ const SHA = /^[0-9a-f]{40}$/;
 export interface CiDeps {
   env?: NodeJS.ProcessEnv;
   fetch?: Fetch;
+  sleep?: (ms: number) => Promise<void>;
 }
 
 function github(env: NodeJS.ProcessEnv, repo: string | undefined, fetch: Fetch | undefined): Github {
@@ -89,7 +105,17 @@ function github(env: NodeJS.ProcessEnv, repo: string | undefined, fetch: Fetch |
   if (r === undefined || r === "") throw new UsageError("no repository: give --repo or set GITHUB_REPOSITORY");
   const token = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "";
   if (token === "") throw new UsageError("no GitHub token: set GH_TOKEN");
-  return new Github({ token, repo: r, ...(env.GITHUB_API_URL ? { apiUrl: env.GITHUB_API_URL } : {}), ...(fetch ? { fetch } : {}) });
+  return new Github({ token, repo: r, ...(env.GITHUB_API_URL ? { apiUrl: env.GITHUB_API_URL } : {}), ...(env.GITHUB_GRAPHQL_URL ? { graphqlUrl: env.GITHUB_GRAPHQL_URL } : {}), ...(fetch ? { fetch } : {}) });
+}
+
+function agentSettings(dir: string | undefined): AgentSettings | undefined {
+  if (dir === undefined || dir === "") return undefined;
+  try {
+    return readAgentSettings(resolve(dir));
+  } catch (e) {
+    if (e instanceof ConfigError) throw new Error(`agent directory: ${e.message}`);
+    throw e;
+  }
 }
 
 function checkName(name: string | undefined): string {
@@ -223,16 +249,8 @@ export async function runCi(command: CiCommand, argv: string[], io: Io, deps: Ci
           if (event.name !== "workflow_dispatch") throw new UsageError("--ignore-ci is for a manual dispatch only");
           event.ignoreCi = true;
         }
-        let settings: AgentSettings | undefined;
-        if (a["agent-dir"] !== undefined && a["agent-dir"] !== "") {
-          try {
-            settings = readAgentSettings(resolve(a["agent-dir"]));
-          } catch (e) {
-            // A broken operator configuration fails the gate loudly; the workflow then completes the check (S-9).
-            if (e instanceof ConfigError) throw new Error(`agent directory: ${e.message}`);
-            throw e;
-          }
-        }
+        // A broken operator configuration fails the gate loudly; the workflow then completes the check (S-9).
+        const settings = agentSettings(a["agent-dir"]);
         const inputs: GateInputs = { name: checkName(a.name), ci, ...(label === undefined ? {} : { label }), ...(lifetime === undefined ? {} : { lifetime }) };
         const gh = github(env, a.repo, deps.fetch);
         const result = await runGate(gh, event, layerGateInputs(inputs, settings), log);
@@ -307,6 +325,51 @@ export async function runCi(command: CiCommand, argv: string[], io: Io, deps: Ci
         const s = got.source;
         log(`rules for ${s.for} from ${s.repo}@${s.sha}${s.branch === undefined ? " (pinned)" : ` (default branch ${s.branch})`}: ${s.files.length} files, ${got.bytes} bytes`);
         return 0;
+      }
+      case "pr-state": {
+        const a = parseArgs({
+          args: argv,
+          options: {
+            repo: { type: "string" },
+            "event-name": { type: "string" },
+            "event-path": { type: "string" },
+            pr: { type: "string" },
+            name: { type: "string" },
+            "agent-dir": { type: "string" },
+            "agent-dir-path": { type: "string" },
+            "rules-dir": { type: "string" },
+            label: { type: "string" },
+            require: { type: "string" },
+            "dry-run": { type: "boolean" },
+          },
+          strict: true,
+        }).values;
+        const eventName = a["event-name"] ?? env.GITHUB_EVENT_NAME;
+        const eventPath = a["event-path"] ?? env.GITHUB_EVENT_PATH;
+        const pr = prNumber(a.pr, false);
+        if (!eventName && pr === undefined) throw new UsageError("no event: give --pr, --event-name or set GITHUB_EVENT_NAME");
+        const payload = eventPath ? (JSON.parse(readFileSync(resolve(eventPath), "utf8")) as unknown) : {};
+        const label = a.label === undefined || a.label.trim() === "" ? undefined : a.label.trim();
+        if (label !== undefined && (label.length > 50 || /[\u0000-\u001f\u007f]/.test(label))) throw new UsageError("invalid --label");
+        const settings = agentSettings(a["agent-dir"]);
+        const gh = github(env, a.repo, deps.fetch);
+        const inputs: PrStateInputs = {
+          name: checkName(a.name),
+          ...(label === undefined ? {} : { label }),
+          ...(a.require === undefined || a.require.trim() === "" ? {} : { require: parseCiRequire(a.require) }),
+          ...(settings === undefined ? {} : { settings }),
+          ...(a["agent-dir-path"] === undefined || a["agent-dir-path"] === "" ? {} : { agentDirPath: a["agent-dir-path"] }),
+          ...(a["rules-dir"] === undefined || a["rules-dir"] === "" ? {} : { rules: loadRules({ dir: a["rules-dir"] }, gh.repo) }),
+          dryRun: a["dry-run"] === true,
+        };
+        const results = await runPrState(gh, prStateTarget(eventName ?? "workflow_dispatch", payload, pr), inputs, log, deps.sleep === undefined ? {} : { sleep: deps.sleep });
+        if (env.GITHUB_STEP_SUMMARY) {
+          const lines = results.map((r) => `- ${safeSummary(resultLine(r))}`);
+          appendFileSync(env.GITHUB_STEP_SUMMARY, `### review-bot PR state${inputs.dryRun ? " (dry run)" : ""}\n\n${lines.length === 0 ? "No open pull request to look at." : lines.join("\n")}\n`);
+        }
+        const failed = results.filter((r) => r.error !== undefined).length;
+        if (failed > 0) log(`${failed} of ${results.length} pull request(s) failed`);
+        return failed > 0 ? 1 : 0;
       }
       case "unpack-agent-dir": {
         const a = parseArgs({ args: argv, options: { archive: { type: "string" }, dest: { type: "string" }, "max-gb": { type: "string" } }, strict: true }).values;

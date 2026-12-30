@@ -391,7 +391,7 @@ export async function runReview(o: ReviewRunOptions): Promise<ReviewRunResult> {
         });
         const publish = settings.reviewBot.autoMerge?.publish === true;
         log(`R-10 auto-merge (${publish ? "published in the check" : "shadow"}) ${short(pr.headSha)}: ${autoMergeLine(autoMerge)}`);
-        // R-10 step 4 (Q-78): only when the operator turns it on; the review-process state workflow acts on it.
+        // R-10 step 4 (Q-78): only when the operator turns it on; the PR state job acts on it.
         if (publish) {
           summary = `${summary}\n\n${autoMergeCheckText(autoMerge)}`;
           checkSummary = summary;

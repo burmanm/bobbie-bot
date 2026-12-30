@@ -11,7 +11,31 @@ export interface FakeRepo {
     head: string;
     base: string;
     baseRef?: string;
+    title?: string;
+    association?: string;
+    /** GitHub's mergeable and mergeStateStatus; MERGEABLE and CLEAN unless set. */
+    mergeable?: string;
+    mergeState?: string;
+    reviewDecision?: string;
+    reviews?: Array<{ state: string; login: string }>;
+    threads?: Array<{ resolved?: boolean; author: string; bot?: boolean; body: string }>;
+    autoMerge?: { by: string; bot?: boolean; body?: string; method?: string };
   }>;
+  /** Head SHA → what `compare/{base}...{head}` answers; `mergeBase` defaults to the base asked for. */
+  comparisons?: Record<string, {
+    mergeBase?: string;
+    total?: number;
+    commits: Array<{ sha: string; author?: string; committer?: string; verified?: boolean }>;
+    files: Array<{ filename: string; status: string; previous_filename?: string; additions?: number; deletions?: number }>;
+  }>;
+  /** Repository settings; all on unless set. */
+  settings?: { autoMerge?: boolean; squash?: boolean; merge?: boolean };
+  /** The identity GraphQL mutations act as; a bot (GITHUB_TOKEN) unless set. */
+  actor?: { login: string; bot: boolean };
+  /** Answers the next merge calls with this status and message, once each. */
+  mergeErrors?: Array<{ status: number; message: string }>;
+  /** Called after a label is added, before anything else is read: a push in the meantime, say. */
+  onLabelAdded?: (pr: number) => void;
   /** login → role_name; anything missing is a 404. */
   roles: Record<string, string>;
   /** PR number → label events, oldest first. */
@@ -69,6 +93,7 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
     });
     let m: RegExpExecArray | null;
     if (repo.forbidden?.some((f) => path.startsWith(f))) return reply(403, { message: "Resource not accessible by integration" });
+    if (init.method === "POST" && u.pathname === "/graphql") return reply(200, graphql(repo, body as { query: string; variables: Record<string, unknown> }));
     const pullJson = (p: FakeRepo["pulls"][number]) => ({
       number: p.number,
       state: p.state ?? "open",
@@ -157,6 +182,7 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
           started_at: c.started_at ?? null,
           completed_at: c.completed_at ?? null,
           app: { slug: c.app ?? "github-actions" },
+          output: c.output ?? { title: null, summary: null },
         })),
       });
     }
@@ -171,6 +197,33 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
       if (b.output) c.output = b.output;
       return reply(200, { id });
     }
+    if (init.method === "GET" && (m = /^\/compare\/([^/]+)\.\.\.([^/]+)$/.exec(path))) {
+      const c = repo.comparisons?.[m[2]!];
+      if (c === undefined) return reply(404, { message: "Not Found" });
+      const person = (login: string | undefined) => (login === undefined ? null : { login });
+      return reply(200, {
+        merge_base_commit: { sha: c.mergeBase ?? m[1] },
+        total_commits: c.total ?? c.commits.length,
+        commits: c.commits.map((x) => ({ sha: x.sha, author: person(x.author), committer: person(x.committer), commit: { verification: { verified: x.verified ?? false } } })),
+        files: c.files,
+      });
+    }
+    if (init.method === "POST" && (m = /^\/issues\/(\d+)\/labels$/.exec(path))) {
+      const p = repo.pulls[Number(m[1])]!;
+      for (const l of (body as { labels: string[] }).labels) if (!p.labels.includes(l)) p.labels.push(l);
+      repo.onLabelAdded?.(p.number);
+      return reply(200, []);
+    }
+    if (init.method === "PUT" && (m = /^\/pulls\/(\d+)\/merge$/.exec(path))) {
+      const p = repo.pulls[Number(m[1])]!;
+      const b = body as { sha?: string };
+      const error = repo.mergeErrors?.shift();
+      if (error !== undefined) return reply(error.status, { message: error.message });
+      if (b.sha !== p.head) return reply(409, { message: "Head branch was modified. Review and try the merge again." });
+      if ((p.state ?? "open") !== "open" || waiting(repo, p)) return reply(405, { message: "Pull Request is not mergeable" });
+      p.state = "merged";
+      return reply(200, { merged: true });
+    }
     if (init.method === "DELETE" && (m = /^\/issues\/(\d+)\/labels\/(.+)$/.exec(path))) {
       const p = repo.pulls[Number(m[1])];
       const label = decodeURIComponent(m[2]!);
@@ -181,6 +234,75 @@ export function fakeGithub(repo: FakeRepo, eventsPerPage = 100): { fetch: Fetch;
     return reply(500, { message: `fake GitHub has no route for ${init.method} ${path}` });
   };
   return { fetch, calls };
+}
+
+type FakePull = FakeRepo["pulls"][number];
+
+/** Whether GitHub would not merge the PR now: a check the branch requires has not succeeded, or `mergeState` says so. */
+function waiting(repo: FakeRepo, p: FakePull): boolean {
+  if (p.mergeState !== undefined) return !["CLEAN", "UNSTABLE", "HAS_HOOKS"].includes(p.mergeState);
+  const branch = p.baseRef ?? "main";
+  const required = [...(repo.protection?.[branch] ?? []), ...(repo.rulesets?.[branch] ?? [])];
+  const passed = (n: string) =>
+    (repo.checks ?? []).some((c) => c.head_sha === p.head && c.name === n && ["success", "skipped", "neutral"].includes(c.conclusion ?? "")) ||
+    (repo.statuses ?? []).some((s) => s.sha === p.head && s.context === n && s.state === "success");
+  return !required.every(passed);
+}
+
+/** The PR state job's three GraphQL requests, told apart by their name; GitHub's own rules on when auto-merge can be turned on. */
+function graphql(repo: FakeRepo, q: { query: string; variables: Record<string, unknown> }): unknown {
+  const actor = (login: string, bot: boolean) => ({ __typename: bot ? "Bot" : "User", login });
+  const request = (p: FakePull) => (p.autoMerge === undefined ? null : { enabledBy: actor(p.autoMerge.by, p.autoMerge.bot === true), commitBody: p.autoMerge.body ?? null });
+  const byId = Object.values(repo.pulls).find((p) => `PR_${p.number}` === q.variables.id);
+  const error = (message: string) => ({ data: null, errors: [{ message }] });
+  if (q.query.includes("enablePullRequestAutoMerge")) {
+    const p = byId!;
+    if (repo.settings?.autoMerge === false) return error("Pull request Auto merge is not allowed for this repository");
+    if (q.variables.head !== p.head) return error("Head sha didn't match expected");
+    if (!waiting(repo, p)) return error("Pull request Pull request is in clean status");
+    const who = repo.actor ?? { login: "github-actions", bot: true };
+    p.autoMerge = { by: who.login, bot: who.bot, body: String(q.variables.body), method: String(q.variables.method) };
+    return { data: { enablePullRequestAutoMerge: { pullRequest: { state: "OPEN", headRefOid: p.head, autoMergeRequest: request(p) } } } };
+  }
+  if (q.query.includes("disablePullRequestAutoMerge")) {
+    delete byId!.autoMerge;
+    return { data: { disablePullRequestAutoMerge: { pullRequest: { id: q.variables.id } } } };
+  }
+  const p = repo.pulls[Number(q.variables.number)];
+  if (p === undefined) return error("Could not resolve to a PullRequest");
+  const from = Number(q.variables.cursor ?? 0);
+  const threads = p.threads ?? [];
+  return {
+    data: {
+      repository: {
+        autoMergeAllowed: repo.settings?.autoMerge ?? true,
+        squashMergeAllowed: repo.settings?.squash ?? true,
+        mergeCommitAllowed: repo.settings?.merge ?? true,
+        pullRequest: {
+          id: `PR_${p.number}`,
+          state: (p.state ?? "open").toUpperCase(),
+          isDraft: p.draft ?? false,
+          title: p.title ?? `PR ${p.number}`,
+          headRefOid: p.head,
+          baseRefName: p.baseRef ?? "main",
+          baseRef: { target: { oid: p.base } },
+          mergeable: p.mergeable ?? "MERGEABLE",
+          mergeStateStatus: p.mergeState ?? (waiting(repo, p) ? "BLOCKED" : "CLEAN"),
+          reviewDecision: p.reviewDecision ?? null,
+          authorAssociation: p.association ?? "MEMBER",
+          // GraphQL gives a bot's login without the [bot] REST adds.
+          author: actor(p.user.login.replace(/\[bot\]$/, ""), p.user.type === "Bot"),
+          labels: { nodes: p.labels.map((name) => ({ name })) },
+          autoMergeRequest: request(p),
+          latestOpinionatedReviews: { nodes: (p.reviews ?? []).map((r) => ({ state: r.state, author: { login: r.login } })) },
+          reviewThreads: {
+            pageInfo: { hasNextPage: from + 100 < threads.length, endCursor: String(from + 100) },
+            nodes: threads.slice(from, from + 100).map((t) => ({ isResolved: t.resolved ?? false, comments: { nodes: [{ body: t.body, author: actor(t.author, t.bot === true) }] } })),
+          },
+        },
+      },
+    },
+  };
 }
 
 export const SHA_A = "a".repeat(40);

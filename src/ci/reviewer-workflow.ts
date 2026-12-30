@@ -30,6 +30,9 @@ export const REVIEWER_NAME_RE = /^[a-z][a-z0-9-]{0,30}$/;
 /** Variables a second reviewer reads as `REVIEW_BOT_<NAME>_<VAR>`, falling back to `REVIEW_BOT_<VAR>`. */
 export const PER_REVIEWER_VARS = ["MODELS", "THINKING", "PROVIDERS", "AGENT_DIR", "MAX_COST_USD", "TIMEOUT_MINUTES"] as const;
 
+/** Names of the bot's other workflows, `review-bot-<name>`: a reviewer of that name would replace one, or be left out of the PR state job's triggers. */
+const RESERVED = ["main", "state", "harvest", "learn", "console"];
+
 export class ReviewerWorkflowError extends Error {
   override name = "ReviewerWorkflowError";
 }
@@ -45,7 +48,7 @@ function replaceCounted(text: string, re: RegExp, by: string | ((m: string) => s
 }
 
 export function reviewerWorkflow(reference: string, name: string): string {
-  if (!REVIEWER_NAME_RE.test(name) || name === "main") throw new ReviewerWorkflowError(`invalid reviewer name: ${JSON.stringify(name)}`);
+  if (!REVIEWER_NAME_RE.test(name) || RESERVED.includes(name)) throw new ReviewerWorkflowError(`invalid reviewer name: ${JSON.stringify(name)}`);
   const upper = name.toUpperCase().replace(/-/g, "_");
   const switchVar = `REVIEW_BOT_${upper}`;
   let t = reference;

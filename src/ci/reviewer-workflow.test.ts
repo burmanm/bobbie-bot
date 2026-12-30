@@ -32,8 +32,8 @@ test("the security workflow: its own name everywhere, off unless REVIEW_BOT_SECU
   assert.ok(!security.includes("REVIEW_BOT_SECURITY_AGENT_DIR_REPO"));
 });
 
-test("names: lower case, not main", () => {
-  for (const bad of ["main", "Security", "../x", "", "a".repeat(40)]) assert.throws(() => reviewerWorkflow(reference, bad), ReviewerWorkflowError, bad);
+test("names: lower case, not main nor another workflow's", () => {
+  for (const bad of ["main", "state", "Security", "../x", "", "a".repeat(40)]) assert.throws(() => reviewerWorkflow(reference, bad), ReviewerWorkflowError, bad);
   assert.throws(() => reviewerWorkflow("name: other\n", "security"), /no reviewer name/);
   assert.match(reviewerWorkflow(reference, "perf-pass"), /vars\.REVIEW_BOT_PERF_PASS == 'true'/);
 });

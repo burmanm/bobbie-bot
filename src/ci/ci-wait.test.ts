@@ -392,3 +392,18 @@ test("CLI gate: --ci-* inputs, the waiting JSON output for the review job, --ign
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("evaluateCi: notRun names what passed without running: every result skipped or neutral", () => {
+  const f = facts({
+    checkRuns: [
+      { name: "build", status: "completed", conclusion: "success" },
+      { name: "e2e", status: "completed", conclusion: "skipped" },
+      { name: "matrix", status: "completed", conclusion: "skipped" },
+      { name: "matrix", status: "completed", conclusion: "success" },
+    ],
+  });
+  const r = evaluateCi(["build", "e2e", "matrix"], f);
+  assert.equal(r.state, "passed");
+  assert.deepEqual(r.notRun, ["e2e"]);
+  assert.ok(!("notRun" in evaluateCi(["build"], f)));
+});

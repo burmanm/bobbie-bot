@@ -62,6 +62,7 @@ import {
   resolveRoleTools,
   secondsToMs,
   SkipSchema,
+  StateSchema,
   stepLimitsFromSchema,
 } from "./agent-settings.ts";
 import { cloneSkipConfig, DEFAULT_SKIP, type SkipConfig } from "./skip.ts";
@@ -142,6 +143,8 @@ export const BotConfigYaml = Type.Object(
     ci: Type.Optional(CiSchema),
     /** Used by the gate job only; accepted and ignored by the review run. */
     authorization: Type.Optional(AuthorizationSchema),
+    /** Used by the PR state job only (R-10 step 5); accepted and ignored by the review run. */
+    state: Type.Optional(StateSchema),
   },
   { additionalProperties: false },
 );

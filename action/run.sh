@@ -176,6 +176,18 @@ fetch_dir() {
     --tmpfs /tmp:rw,nosuid,nodev,size=64m --user "$(id -u):$(id -g)" -e HOME=/tmp -e GH_TOKEN -e GITHUB_API_URL \
     -v "$work/agent:/agent-out" "$image" fetch-agent-dir "$@"
 }
+# The operator's agent directory (F-7), at the default branch's head or the pinned commit.
+fetch_agent_dir() {
+  local fetch=(--path "$agent_path" --dest /agent-out/dir) agent_repo="${RB_AGENT_DIR_REPO:-}"
+  if [[ -z "$agent_repo" ]]; then
+    fetch+=(--repo "$repo")
+  else
+    [[ "$agent_repo" =~ ^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)@([0-9a-f]{40})$ ]] || fail "agent-dir-repo must be owner/name@<40-hex commit SHA>: $agent_repo"
+    fetch+=(--repo "${BASH_REMATCH[1]}" --ref "${BASH_REMATCH[2]}")
+  fi
+  rm -rf "$work/agent" && mkdir -p "$work/agent"
+  untrusted fetch_dir "${fetch[@]}"
+}
 # The gate: the knowledge directory, then each guidelines file of the same
 # repository at the same commit, as knowledge/.review/<name>-guidelines.md.
 fetch_knowledge() {
@@ -206,6 +218,18 @@ fetch_knowledge() {
     rm -rf "${work:?}/agent/$tmp"
     echo "guidelines $line from $knowledge_repo@$ref"
   done <<< "${RB_KNOWLEDGE_GUIDELINES:-}"
+}
+# ci-require and human-label, checked, under the flag the command calls them by.
+ci_require_flag() {
+  [[ -n "${RB_CI_REQUIRE:-}" ]] || return 0
+  (( ${#RB_CI_REQUIRE} <= 4000 )) || fail "ci-require is too long"
+  [[ "$RB_CI_REQUIRE" != *[$'\x01'-$'\x09'$'\x0b'-$'\x1f'$'\x7f']* ]] || fail "ci-require has control characters"
+  args+=("$1" "$RB_CI_REQUIRE")
+}
+human_label_flag() {
+  [[ -n "${RB_HUMAN_LABEL:-}" ]] || return 0
+  [[ ${#RB_HUMAN_LABEL} -le 50 && "$RB_HUMAN_LABEL" != *[[:cntrl:]]* && "$RB_HUMAN_LABEL" =~ ^[^[:space:]] ]] || fail "invalid human-label: $RB_HUMAN_LABEL"
+  args+=("$1" "$RB_HUMAN_LABEL")
 }
 need_pr() { [[ "$1" =~ ^[1-9][0-9]*$ ]] || fail "pr must be a PR number"; }
 # A directory in the workspace given as an input (store-dir, out-dir):
@@ -255,16 +279,7 @@ case "$cmd" in
     # The agent directory first (F-7): from the default branch or a pinned
     # commit, never the PR. GH_TOKEN reads it; no other secret is present.
     if [[ -n "$agent_path" ]]; then
-      fetch=(fetch-agent-dir --path "$agent_path" --dest /agent-out/dir)
-      agent_repo="${RB_AGENT_DIR_REPO:-}"
-      if [[ -z "$agent_repo" ]]; then
-        fetch+=(--repo "$repo")
-      else
-        [[ "$agent_repo" =~ ^([A-Za-z0-9-]+/[A-Za-z0-9._-]+)@([0-9a-f]{40})$ ]] || fail "agent-dir-repo must be owner/name@<40-hex commit SHA>: $agent_repo"
-        fetch+=(--repo "${BASH_REMATCH[1]}" --ref "${BASH_REMATCH[2]}")
-      fi
-      rm -rf "$work/agent" && mkdir -p "$work/agent"
-      untrusted fetch_dir "${fetch[@]:1}"
+      fetch_agent_dir
       if [[ -n "$knowledge" ]]; then fetch_knowledge; fi
     fi
     # Label and lifetime only when given: unset inputs leave settings.json's (F-7).
@@ -277,11 +292,7 @@ case "$cmd" in
     use_agent_dir
     if [[ -n "${RB_PR:-}" ]]; then need_pr "$RB_PR"; args+=(--pr "$RB_PR"); fi
     # Waiting for CI (C-9): over settings.json; ci in .review/review-bot.yaml on the base branch replaces these.
-    if [[ -n "${RB_CI_REQUIRE:-}" ]]; then
-      (( ${#RB_CI_REQUIRE} <= 4000 )) || fail "ci-require is too long"
-      [[ "$RB_CI_REQUIRE" != *[$'\x01'-$'\x09'$'\x0b'-$'\x1f'$'\x7f']* ]] || fail "ci-require has control characters"
-      args+=(--ci-require "$RB_CI_REQUIRE")
-    fi
+    ci_require_flag --ci-require
     if [[ -n "${RB_CI_ON_FAILURE:-}" ]]; then
       [[ "$RB_CI_ON_FAILURE" =~ ^(skip|review)$ ]] || fail "invalid ci-on-failure: $RB_CI_ON_FAILURE"
       args+=(--ci-on-failure "$RB_CI_ON_FAILURE")
@@ -338,6 +349,39 @@ case "$cmd" in
     need_pr "${RB_PR:-}"
     docker_args+=(-e GH_TOKEN)
     untrusted docker "${docker_args[@]}" "$image" remove-label --repo "$repo" --pr "$RB_PR" --label "${RB_AUTH_LABEL:-ai-review/approved}"
+    ;;
+
+  pr-state)
+    # The PR state job (R-10 step 5): GitHub API only, with GH_TOKEN, the
+    # job's own token (contents: write, pull-requests: write). No model key,
+    # no snapshot. Configuration as for the gate: the operator's agent
+    # directory and the central rules, both from default branches or pins.
+    out="$work/state-out"
+    rm -rf "$out" && mkdir -p "$out" && : > "$out/summary.md"
+    if [[ -n "$agent_path" ]]; then fetch_agent_dir; fi
+    if [[ -n "$rules_repo" ]]; then fetch_rules; fi
+    docker_args+=(-e GH_TOKEN -e GITHUB_EVENT_NAME
+      -e GITHUB_EVENT_PATH=/github/event.json -e GITHUB_STEP_SUMMARY=/github/state/summary.md
+      -v "${GITHUB_EVENT_PATH:?}:/github/event.json:ro" -v "$out:/github/state")
+    args=(pr-state --repo "$repo" --name "$name")
+    use_agent_dir
+    if [[ -n "$agent_path" ]]; then args+=(--agent-dir-path "$agent_path"); fi
+    if [[ -n "$rules_repo" ]]; then
+      docker_args+=(-v "$work/rules-out/rules:/rules:ro")
+      args+=(--rules-dir /rules)
+    fi
+    human_label_flag --label
+    ci_require_flag --require
+    if [[ -n "${RB_PR:-}" ]]; then need_pr "$RB_PR"; args+=(--pr "$RB_PR"); fi
+    case "${RB_DRY_RUN:-}" in
+      "" | false) ;;
+      true) args+=(--dry-run) ;;
+      *) fail "dry-run must be true or false" ;;
+    esac
+    status=0
+    untrusted docker "${docker_args[@]}" "$image" "${args[@]}" || status=$?
+    cat "$out/summary.md" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    exit "$status"
     ;;
 
   review)
@@ -448,10 +492,7 @@ case "$cmd" in
       [[ "$RB_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z$ ]] || fail "since must be an ISO time in UTC, e.g. 2026-11-01T00:00:00Z"
       args+=(--since "$RB_SINCE")
     fi
-    if [[ -n "${RB_HUMAN_LABEL:-}" ]]; then
-      [[ ${#RB_HUMAN_LABEL} -le 50 && "$RB_HUMAN_LABEL" != *[[:cntrl:]]* && "$RB_HUMAN_LABEL" =~ ^[^[:space:]] ]] || fail "invalid human-label: $RB_HUMAN_LABEL"
-      args+=(--human-label "$RB_HUMAN_LABEL")
-    fi
+    human_label_flag --human-label
     if [[ -n "${RB_PR:-}" ]]; then
       [[ $repo_count -eq 1 ]] || fail "pr needs exactly one repository"
       need_pr "$RB_PR"; args+=(--pr "$RB_PR")

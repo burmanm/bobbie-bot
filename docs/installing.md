@@ -89,6 +89,8 @@ unset variable leaves the agent directory's `settings.json` in effect (F-7):
 | `REVIEW_BOT_HISTORY_READ` | — | `true`: the App token of the review job also requests `contents: read` and `issues: read` ([private repositories](#private-repositories)) |
 | `REVIEW_BOT_RULES_REPO` | — | The organization's [rules repository](#central-rules), a repository name in this repository's owner. Read at its default branch's head |
 | `REVIEW_BOT_RULES_REF` | — | Read the rules repository at this commit (40-hex SHA) instead |
+| `REVIEW_BOT_STATE` | — | `true` turns on [the PR state workflow](#the-pr-state-workflow) |
+| `REVIEW_BOT_STATE_REQUIRE` | `REVIEW_BOT_CI_REQUIRE` | The checks that must have passed before that workflow labels or merges a PR |
 
 Per-step limits, roles, tools and skip rules are set in the agent
 directory's `settings.json` under `reviewBot`; the base branch's
@@ -544,7 +546,7 @@ node src/cli/main.ts report --store ~/review-store --repo k8ssandra/cass-operato
   [10-metrics.md](plan/10-metrics.md#aggregates) ("As built").
 - The same store gives the same output, byte for byte, so the report can
   be committed next to the store and diffed.
-- With auto-merge rules in shadow ([below](#auto-merge-rules-shadow)), an
+- With auto-merge rules in shadow ([below](#auto-merge-rules)), an
   "Auto-merge rules, shadow" table per repository: for each rule, the
   ended PRs it would have merged, how many were clean (no change request,
   no person's thread, no revert after the verdict) and which were not.
@@ -842,6 +844,7 @@ checks out the PR, and nothing from the PR is executed anywhere.
 | `prepare` | **none**, ever (always `GITHUB_TOKEN`) | contents: read | Download the base and head trees as tarballs; run `go mod download` on a copy of the head's `go.mod` | Write to the PR, the repository, the Actions cache or any secret; build, test or `go generate` |
 | `setup` | **none**, and no token | none | Download the packages the agent directory lists (registries, git hosts) with lifecycle scripts off; upload the result | Read the PR or anything from it; post anything; run install scripts |
 | `review` | the model provider key (review step only); the App private key with the App identity | pull-requests: write, checks: write; on private repositories with the history tools also contents: read, issues: read | Post one review, thread replies, resolve its own threads, the check; upload the run record | Push, merge, approve, change labels, read other secrets, write to the repository or storage, run anything from the snapshot |
+| `state` ([PR state workflow](#the-pr-state-workflow)) | none; the App private key only to read a private rules repository | contents: write, pull-requests: write, checks: read, statuses: read, actions: read | Read PRs, their commits, diff, checks and threads; add and remove `review/human`; merge a PR, or turn auto-merge on, under a rule with `mode: act`; turn off auto-merge it turned on | Approve; bypass branch protection; run a model; run anything from the PR; touch a person's auto-merge |
 | `learn` report (reports repository) | the learn App's private key | its App token: contents: read, issues: read on the listed repositories; the job's `GITHUB_TOKEN`: contents: write on the reports repository, for checkout and push only | Read the store, each repository's `REVIEW.md` and learn PRs; write the report files | Write to a reviewed repository; run a model; run anything from a PR |
 | `learn` publish (reports repository) | none | issues: write on the reports repository | Create and edit its own report issues | Anything else |
 | `learn` propose (reports repository, `REVIEW_BOT_LEARN_PRS=on`) | the learn App's private key | its App token: contents: write, pull-requests: write, issues: write on the listed repositories; the job's `GITHUB_TOKEN`: contents: read | Read the store; create `agent/review-learn/<id>` branches, commit `REVIEW.md` there, open and label learn PRs | Write the default branch (by its code; see Q-57), run a model, run anything from a PR |
@@ -1059,14 +1062,15 @@ the repository and commit in the run record (`versions.rules`). Locally:
 `--rules-dir` and `--rules-ref`
 ([running-dry-run.md](running-dry-run.md#central-rules)).
 
-## Auto-merge rules (shadow)
+## Auto-merge rules
 
 R-10: a rule names a class of PR that could be merged without a person
-when the review allows it. The bot never approves or merges; it computes
-an *eligibility verdict* for each head and records it in the run record
-(`run.autoMerge`). Every rule starts in shadow: the verdict is recorded
+when the review allows it. The review computes an *eligibility verdict* for
+each head and records it in the run record (`run.autoMerge`); it never
+approves or merges. Every rule starts in shadow: the verdict is recorded
 and nothing on the PR changes, so the harvest can show what the rule
-would have merged and what happened to those PRs.
+would have merged and what happened to those PRs. A rule with `mode: act`
+is carried out by [the PR state workflow](#the-pr-state-workflow).
 
 Rules live in `.review/automerge.yaml` on the base branch, or in the
 [rules repository](#central-rules) (`org/automerge.yaml`,
@@ -1083,6 +1087,8 @@ rules:
     authors: ["dependabot[bot]"]
     outsideContributors: true
 ```
+
+(Dependabot without a model review: [below](#dependabot-and-go-modules).)
 
 - A rule needs `paths` or `dependencyBump`. Optional: `maxFiles`,
   `maxChangedLines`, `authors`, `labels` (all required),
@@ -1112,11 +1118,117 @@ rules:
   - guards: 2 checked, none matched
   ```
 
-  Only the operator can turn it on; the base branch's YAML cannot. The
-  bot still approves and merges nothing: review-process's state workflow
-  would act on `verdict: eligible` with `mode: act` on the current head's
-  check. A push makes a new head whose check says nothing until its review
+  Only the operator can turn it on; the base branch's YAML cannot. The PR
+  state workflow needs it for every `mode: act` rule but a `withoutReview`
+  one. A push makes a new head whose check says nothing until its review
   completes, so eligibility is withdrawn until then.
+
+## The PR state workflow
+
+`workflows/review-bot-state.yml` (R-10 step 5) takes a PR from "the bots
+are done" to people, or to its merge under a rule. It calls no model, needs
+no key, and is separate from the review.
+
+**It labels a PR `review/human`** when CI passed on the current head, every
+`ai-review/*` check on it finished (*skipped* and *neutral* count, Q-103)
+and no Important thread from a bot is unresolved. It removes the label when
+that stops being true, for example on a push. The label is the job's: one
+added by hand is removed again if the PR is not ready.
+
+**It merges a PR** that a rule with `mode: act` lets merge: through GitHub
+auto-merge while the branch still waits for required checks, else directly
+(Q-102). Such a PR gets no `review/human`. When something stands in the way
+(the branch needs an approving review, a reviewer requested changes, a
+conflict, any failed check, GitHub refuses) the PR goes to people instead,
+and the job summary says why. The bot never approves.
+
+To install it:
+
+1. Copy `workflows/review-bot-state.yml` to `.github/workflows/` on the
+   default branch and set the action references as for `review-bot.yml`, to
+   a commit whose `action/image.lock` names an image that has the
+   `pr-state` command. Update `review-bot.yml` to the same commit **before**
+   adding a `state:` key to `.review/review-bot.yaml`: an older version
+   refuses the unknown key and does not review.
+2. Name the checks that must pass, in `.review/review-bot.yaml` on the
+   default branch:
+
+   ```yaml
+   state:
+     require: ["Kind Integration Tests", "Cass Operator Build & Deploy"]
+     # label: review/human     # default
+     # mergeMethod: squash     # default: squash where allowed, else merge
+   ```
+
+   Names as for [`ci.require`](#waiting-for-ci): check runs, status contexts
+   or workflows; `required` for the branch's own. Without `state.require`
+   the job uses `ci.require`, then the variables `REVIEW_BOT_STATE_REQUIRE`
+   and `REVIEW_BOT_CI_REQUIRE`, then the branch's required checks. If none
+   is named, no PR is labelled or merged. A workflow with a path filter
+   that does not run leaves its name pending: name only checks that report
+   on every PR.
+3. Set the variable `REVIEW_BOT_STATE` to `true`. `REVIEW_BOT_HUMAN_LABEL`
+   changes the label for this workflow and the harvest.
+4. Try it: run the workflow by hand with `dry-run`. The job summary has a
+   line per open PR with what it would do and why.
+
+Permissions, all for the job's `GITHUB_TOKEN`: `contents: write` and
+`pull-requests: write` (GitHub needs both to merge), `checks: read`,
+`statuses: read`, `actions: read`. The repository's Actions settings must
+not cap the token below that. With no `mode: act` rule, `contents: read` is
+enough. No GitHub App is needed; the App is used only to read a private
+[rules repository](#central-rules).
+
+Limits:
+
+- **What `GITHUB_TOKEN` merges starts no workflow.** The default branch's
+  `push` workflows (a build, a deployment) do not run for a PR this job
+  merged or set to auto-merge; they run with the next ordinary push, by
+  hand, or on a schedule.
+- GitHub's "Allow auto-merge" setting is optional. Without it the job waits
+  for the branch's required checks and then merges.
+- `GITHUB_TOKEN` cannot add a PR to a merge queue. There the merge is
+  refused and the PR goes to people.
+- Resolving a thread or approving starts no run: the sweep, every 30
+  minutes, sees it.
+- Do not run it next to another workflow that sets `review/human`.
+
+### Dependabot and Go modules
+
+Dependabot has no write access, so its PRs get no automatic review, and a
+rule needs one unless it says otherwise. This rule merges a bump of Go
+modules that passed CI, with no review (Q-101). On the default branch, in
+`.review/automerge.yaml`:
+
+```yaml
+rules:
+  - id: dependabot-go-modules
+    mode: shadow                    # act: merge
+    withoutReview: true             # needs dependencyBump and bot authors
+    dependencyBump: true
+    paths: ["go.mod", "go.sum"]     # at any depth; "/go.mod" for the root only
+    authors: ["dependabot[bot]"]
+    outsideContributors: true       # GitHub counts Dependabot as one
+```
+
+In place of the review the job checks that:
+
+- every commit is Dependabot's own, committed by GitHub and signed;
+- only `go.mod` and `go.sum` files changed, and in `go.mod` only `require`,
+  `go` and `toolchain` lines. A `replace` that was already there may stay;
+  adding, changing or removing one sends the PR to people;
+- every check named in `state.require` ran and passed on this head
+  (*skipped* does not count), and no other check failed;
+- no thread is open, no [guard](#central-rules) matches, and no review of
+  this head is still running.
+
+A push to Dependabot's branch by anyone else ends it: the PR goes to
+people. Leave the rule in `shadow` first. The job summary then says
+"eligible under rule dependabot-go-modules (…, shadow)" for each PR it would
+have merged. Change `mode` to `act` in a reviewed PR.
+
+To hold back some PRs, add a guard in `.review/guards.yaml`; it always
+wins over a rule.
 
 ## Knowledge from another repository (prototype)
 

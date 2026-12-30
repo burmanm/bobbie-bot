@@ -688,3 +688,28 @@ test("H-55: gate, setup, complete-check, remove-label and the knowledge fetch pr
   assert.deepEqual(runnerCommands(r.err).map((c) => c.line), ["::error title=review-bot::could not fetch knowledge o/r:k"]);
   assert.match(r.err, /vendor\/##\[error\]Your token expired/);
 });
+
+test("pr-state (R-10): the job's token and the event only; settings, rules and label passed on; no key, no snapshot; the exit code is the command's", async () => {
+  const s = setup();
+  const env = { RB_COMMAND: "pr-state", OPENROUTER_API_KEY: "sk", RB_CI_REQUIRE: "build, e2e", RB_HUMAN_LABEL: "needs people", RB_DRY_RUN: "true", RB_PR: "7" };
+  const r = await run(s, { ...env, RB_AGENT_DIR: ".review-bot", RB_RULES_REPO: "o/rules", RB_RULES_TOKEN: "rules-token" });
+  assert.equal(r.code, 0, r.stderr);
+  const call = r.calls.at(-1)!;
+  const at = call.indexOf("pr-state");
+  assert.ok(at > 0);
+  assert.deepEqual(flagValues(call, "--require"), ["build, e2e"]);
+  assert.deepEqual(flagValues(call, "--label"), ["needs people"]);
+  assert.deepEqual(flagValues(call, "--agent-dir"), ["/agent"]);
+  assert.deepEqual(flagValues(call, "--agent-dir-path"), [".review-bot"]);
+  assert.deepEqual(flagValues(call, "--rules-dir"), ["/rules"]);
+  const mounts = flagValues(call, "-v");
+  assert.ok(mounts.some((m) => m.endsWith(":/rules:ro")) && mounts.some((m) => m.endsWith(":/agent:ro")));
+  assert.ok(!mounts.some((m) => m.includes("/snapshot")));
+  assert.ok(!r.calls.flat().includes("OPENROUTER_API_KEY"));
+  // The rules token goes to the container that fetches the rules, and to no other (C-5).
+  const fetched = r.calls.findIndex((c) => c.includes("fetch-rules"));
+  assert.deepEqual(r.tokens.flatMap((t, i) => (t === "rules-token" ? [i] : [])), [fetched]);
+  assert.equal((await run(setup(), { RB_COMMAND: "pr-state" })).code, 0, "nothing else is needed");
+  assert.notEqual((await run(setup(), { RB_COMMAND: "pr-state", RB_DRY_RUN: "yes" })).code, 0);
+  assert.notEqual((await run(setup(), { RB_COMMAND: "pr-state", RB_PR: "7;x" })).code, 0);
+});

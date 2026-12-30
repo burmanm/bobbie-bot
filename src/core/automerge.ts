@@ -1,9 +1,10 @@
 /**
  * Auto-merge rules (R-10): which PRs a rule would let merge without a
- * person, decided by code (P-1). The bot never approves or merges (P-8); it
+ * person, decided by code (P-1). The bot never approves (P-8); it
  * computes an *eligibility verdict* per head SHA from mechanical conditions
- * and the review's result, and the review-process state workflow acts on it
- * (D-10, Q-23). No model is asked whether a PR is safe to merge: the model
+ * and the review's result, and the PR state job carries it out for a rule
+ * with `mode: act` (D-10, Q-23, core/pr-state.ts). No model is asked whether
+ * a PR is safe to merge: the model
  * contributes only its findings. Pure: the caller parses the YAML and
  * supplies the facts.
  *
@@ -25,6 +26,12 @@
  *     authors: ["dependabot[bot]"]
  *     outsideContributors: true
  *     labels: ["dependencies"]
+ *   - id: dependabot-go-unreviewed
+ *     withoutReview: true     # no review needed; see below
+ *     dependencyBump: true
+ *     paths: ["go.mod", "go.sum"]
+ *     authors: ["dependabot[bot]"]
+ *     outsideContributors: true
  * ```
  *
  * A PR is eligible when no blocker holds and at least one rule's every
@@ -47,6 +54,15 @@
  * label in `labels`, and an outside contributor only with
  * `outsideContributors: true` (C-4). A rule must set `paths` or
  * `dependencyBump`: the mechanical limit on what it lets in (Q-72).
+ *
+ * `withoutReview: true` (Q-101) drops one blocker for that rule alone, that
+ * the review completed as `success`. Everything else still holds: guards,
+ * never-eligible files, required CI, and every thread left open on the PR. It is accepted only together with `dependencyBump: true` and
+ * `authors` naming bot accounts, and it passes only when the caller checked
+ * what stands in for the review (`AutoMergeFacts.unreviewed`,
+ * core/dependency-pr.ts): who made each commit, and what changed inside the
+ * dependency files. The review job does not check that, so there such a rule
+ * never passes; the PR state job does.
  */
 import { Type, type Static } from "typebox";
 import { Value } from "typebox/value";
@@ -74,6 +90,7 @@ export const AutoMergeRule = Type.Object(
     authors: Type.Optional(Type.Array(Text, { minItems: 1, maxItems: MAX_LIST })),
     labels: Type.Optional(Type.Array(Text, { minItems: 1, maxItems: MAX_LIST })),
     outsideContributors: Type.Optional(Type.Boolean()),
+    withoutReview: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );
@@ -110,6 +127,10 @@ export function autoMergeFileErrors(value: unknown): string[] {
     if (seen.has(r.id)) return [`rule id ${r.id} appears twice`];
     seen.add(r.id);
     if (r.paths === undefined && r.dependencyBump !== true) return [`rule ${r.id} sets neither paths nor dependencyBump: every rule needs a mechanical limit on what it lets in (R-10)`];
+    if (r.withoutReview === true) {
+      if (r.dependencyBump !== true) return [`rule ${r.id} sets withoutReview without dependencyBump: only a dependency bump may merge without a review (Q-101)`];
+      if (r.authors === undefined || !r.authors.every((a) => /^[^[\]]+\[bot\]$/i.test(a))) return [`rule ${r.id} sets withoutReview, so authors must name bot accounts only, such as dependabot[bot] (Q-101)`];
+    }
   }
   return [];
 }
@@ -192,7 +213,15 @@ export interface AutoMergeFacts {
     needsHuman: number;
     /** The bot's earlier findings not verified fixed, and people's unresolved threads. */
     openThreads: number;
+    /** Why the review cannot be relied on, beyond its conclusion; like it, no obstacle to a `withoutReview` rule. */
+    problems?: readonly string[];
   };
+  /**
+   * What stands in for a review under a `withoutReview` rule: problems found
+   * in the commits and the dependency files, empty when both were checked
+   * and are fine. Undefined: not checked, so no such rule passes.
+   */
+  unreviewed?: { problems: readonly string[] };
 }
 
 const Placed = { id: Type.String(), level: Type.Enum(AUTOMERGE_LEVELS), source: Type.String() };
@@ -235,7 +264,7 @@ export function evaluateAutoMerge(rules: RuleSet, guards: GuardSet, f: AutoMerge
   const matched = matchGuards(guards, { repo: f.repo, author: f.author, paths: paths ?? [] });
   for (const m of matched) blockers.push(`guard ${m.guard.id} (${m.guard.source}): ${m.why.join("; ")}`);
   const r = f.review;
-  if (r.conclusion !== "success") blockers.push(`the review completed ${r.conclusion}, not success`);
+  const reviewBlockers = [...(r.conclusion === "success" ? [] : [`the review completed ${r.conclusion}, not success`]), ...(r.problems ?? [])];
   if (r.important > 0) blockers.push(`${plural(r.important, "Important finding")} published`);
   if (r.needsHuman > 0) blockers.push(`${plural(r.needsHuman, "Needs human note")}`);
   if (r.openThreads > 0) blockers.push(`${plural(r.openThreads, "open thread")}`);
@@ -268,9 +297,13 @@ export function evaluateAutoMerge(rules: RuleSet, guards: GuardSet, f: AutoMerge
       if (missing.length > 0) failed.push(`missing label ${missing.join(", ")}`);
     }
     if (outside && rule.outsideContributors !== true) failed.push(`author is an outside contributor (${f.authorAssociation ?? "association unknown"})`);
+    if (rule.withoutReview === true) failed.push(...(f.unreviewed === undefined ? ["withoutReview: the commits and dependency files were not checked here (the PR state job does)"] : f.unreviewed.problems));
     return { id: rule.id, level: rule.level, source: rule.source, mode: rule.mode ?? "shadow", eligible: failed.length === 0, failed };
   });
-  const passing = results.filter((x) => x.eligible);
+  // The review's result stops every rule but one that opted out of it (Q-101).
+  const passing = results.filter((x, i) => x.eligible && (reviewBlockers.length === 0 || rules.rules[i]!.withoutReview === true));
+  // Named only where it is what stops a rule, so the reasons of one that needs no review are not hidden behind it.
+  if (passing.length === 0 && (results.some((x) => x.eligible) || !rules.rules.some((x) => x.withoutReview === true))) blockers.push(...reviewBlockers);
   const pick = passing.find((x) => x.mode === "act") ?? passing[0];
   const eligible = blockers.length === 0 && pick !== undefined;
   const verdict: AutoMergeVerdict = {
@@ -293,16 +326,20 @@ export function autoMergeLine(v: AutoMergeVerdict): string {
   return `not eligible: ${why.join("; ")}`;
 }
 
+const AUTO_MERGE_HEADING = "Auto-merge (R-10):";
+
 /**
  * The verdict as the check run states it, when the operator turns
  * publishing on (R-10 step 4, Q-78): one line per fact, with the full head
- * SHA, so review-process's state workflow can read it from the check of the
- * PR's current head. A push makes a new head with a new check, which says
+ * SHA, so the PR state job can read it from the check of the PR's current
+ * head (`parseAutoMergeCheckText`). A push makes a new head with a new check, which says
  * nothing until its own review completes: eligibility is withdrawn by
  * construction. The caller passes the text through `safeSummary` (H-51).
+ * Each fact stays on its line: file names come from the PR and may hold a
+ * line break, which could otherwise write a line of its own here.
  */
 export function autoMergeCheckText(v: AutoMergeVerdict): string {
-  const lines = ["Auto-merge (R-10):", `- head: ${v.headSha}`];
+  const lines = [AUTO_MERGE_HEADING, `- head: ${v.headSha}`];
   if (v.eligible) {
     lines.push(`- verdict: eligible`, `- rule: ${v.rule!.id} (${v.rule!.level}, ${v.rule!.source})`, `- mode: ${v.rule!.mode}`);
   } else {
@@ -312,5 +349,22 @@ export function autoMergeCheckText(v: AutoMergeVerdict): string {
     if (why.length > 5) lines.push(`- and ${why.length - 5} more`);
   }
   lines.push(`- guards: ${v.guards.checked} checked, ${v.guards.matched.length === 0 ? "none matched" : `matched ${v.guards.matched.map((g) => g.id).join(", ")}`}`);
-  return lines.join("\n");
+  return lines.map((l) => l.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")).join("\n");
+}
+
+/**
+ * The verdict an `ai-review/<name>` check's summary ends with, or undefined
+ * when it has none or the block is not exactly as `autoMergeCheckText`
+ * writes it: `head` and `verdict` once each, first, and only known keys.
+ */
+export function parseAutoMergeCheckText(summary: string): { headSha: string; eligible: boolean } | undefined {
+  const lines = summary.trimEnd().split(/\r?\n/);
+  const block = lines.slice(lines.lastIndexOf(AUTO_MERGE_HEADING) + 1);
+  if (block.length === lines.length) return undefined;
+  const items = block.map((l) => /^- (head|verdict|rule|mode|because|guards|and \d+ more)(?:: (.*))?$/.exec(l));
+  if (items.some((m) => m === null)) return undefined;
+  const [head, verdict, ...rest] = items;
+  if (head?.[1] !== "head" || verdict?.[1] !== "verdict" || rest.some((m) => m![1] === "head" || m![1] === "verdict")) return undefined;
+  if (!/^[0-9a-f]{40}$/.test(head[2] ?? "") || !["eligible", "not eligible"].includes(verdict[2] ?? "")) return undefined;
+  return { headSha: head[2]!, eligible: verdict[2] === "eligible" };
 }

@@ -651,3 +651,40 @@ test("console: GitHub Pages only on opt-in, never a private repository's unless 
   // Unset, or anything else, publishes nothing: the condition names the two values only.
   assert.doesNotMatch(consoleText, /REVIEW_BOT_CONSOLE_PAGES != /);
 });
+
+// ---- the PR state workflow (R-10 step 5) ----------------------------------
+
+const stateText = read("workflows/review-bot-state.yml");
+const state = parse(stateText) as Workflow & { name: string };
+
+test("state: off unless REVIEW_BOT_STATE is true; one job with exactly its permissions; no model key, no checkout", () => {
+  assert.deepEqual(state.permissions, {});
+  assert.deepEqual(Object.keys(state.jobs), ["state"]);
+  const job = state.jobs.state!;
+  assert.match(job.if!, /^vars\.REVIEW_BOT_STATE == 'true' && /);
+  assert.deepEqual(job.permissions, { contents: "write", "pull-requests": "write", checks: "read", statuses: "read", actions: "read" });
+  assert.deepEqual([...new Set([...stateText.matchAll(/secrets\.\w+/g)].map((m) => m[0]))], ["secrets.REVIEW_BOT_APP_PRIVATE_KEY"]);
+  assert.ok(!stateText.includes("actions/checkout"));
+  assert.ok(job.steps.every((s) => s.run === undefined), "no script at all");
+  for (const s of job.steps) assert.ok(PINNED.test(s.uses!) || ACTION.test(s.uses!), s.uses);
+  // The App's key mints a token that reads the rules repository, nothing more; the job itself acts as GITHUB_TOKEN.
+  const app = job.steps.find((s) => s.id === "rules-app")!;
+  assert.deepEqual(Object.entries(app.with!).filter(([k]) => k.startsWith("permission-")), [["permission-contents", "read"]]);
+  const step = job.steps.at(-1)!;
+  assert.match(step.uses!, ACTION);
+  assert.equal(step.with!.command, "pr-state");
+  assert.equal(step.with!.token, "${{ github.token }}");
+  for (const k of Object.keys(step.with!)) assert.ok(k in action.inputs, k);
+});
+
+test("state: runs after CI and every reviewer, never after itself; its own label and pending statuses start nothing; nothing is cancelled", () => {
+  assert.equal(state.name, "review-bot-state");
+  assert.deepEqual(Object.keys(state.on).sort(), ["pull_request_target", "schedule", "status", "workflow_dispatch", "workflow_run"]);
+  assert.ok(["synchronize", "converted_to_draft", "labeled", "unlabeled"].every((t) => state.on.pull_request_target.types.includes(t)));
+  assert.deepEqual(state.on.workflow_run.workflows, ["**", "!review-bot-state", "!review-bot-harvest", "!review-bot-learn", "!review-bot-console"]);
+  // And it does not start the review again.
+  assert.ok(wf.on.workflow_run.workflows.includes("!review-bot-*"));
+  assert.match(state.jobs.state!.if!, /github\.event\.state != 'pending'/);
+  assert.match(state.jobs.state!.if!, /github\.event\.label\.name == \(vars\.REVIEW_BOT_HUMAN_LABEL \|\| 'review\/human'\)/);
+  assert.equal(state.concurrency["cancel-in-progress"], false);
+});

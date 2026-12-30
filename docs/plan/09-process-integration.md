@@ -13,7 +13,9 @@ References below of the form *RP §n* point at `review-process/00-plan.md`;
 
 | Concern | Lives in | Why |
 |---|---|---|
-| Review-state labels, `review/bots-done` status, round cap, requesting human reviewers (RP §4.2) | `review-process` (vendored workflow) | Deterministic, no model, must work with any reviewer vendor and with the bot switched off, needs different permissions (labels, statuses, reviewer requests) |
+| The rules of the approval flow: which states there are and what moves a PR between them (RP §4.2) | `review-process` | The process is the team's, not one reviewer's |
+| Carrying them out: the `review/human` label, and merging under a rule (R-10) | **this repository**, the PR state job ([`workflows/review-bot-state.yml`](../../workflows/review-bot-state.yml)) | Decided 2026-12-30. Deterministic, no model, needs permissions the review job must not have, so it is a workflow of its own |
+| `review/bots` and `review/author` labels, round cap, requesting human reviewers (RP §4.2) | Not built; the same job would carry them out | `review/human` does not depend on them |
 | `needs-human` detector (RP T17) | `review-process` / repo CI | Mechanical diff scan |
 | "Reviews before your own PRs" gate, stale-PR nudge | `review-process` | Not about review content |
 | Deterministic checks (lint, generated files, changelog, docs note) | The repository's own CI and local check command (RP §3.1) | They must also run locally and before review |
@@ -24,14 +26,17 @@ References below of the form *RP §n* point at `review-process/00-plan.md`;
 | Recording finding outcomes; proposing changes to `REVIEW.md`, lint config or CI checks | **review bot** (harvest and learn jobs) | Needs the bot's run records and fingerprints |
 | Local pre-PR review (RP layer 1, step 3.3) | **review bot** pi package, `/review-bot` | Same pipeline on a working tree |
 
-**Recommendation on the approval flow (tests → LLM review → human review):
-keep it outside the bot.** It is a state machine over GitHub events with no
-judgement in it; by [P-1](README.md#principles) that is plain code, and RP
-§4.2 already requires it to be reviewer-agnostic ("one check per reviewer …
-works with any vendor, and several agents per PR"). Putting it inside a
-pi-based agent would tie the process to one reviewer and give the reviewer's
-job permissions it should not hold. The bot's obligation is to honour the
-contract in I-2.
+**The approval flow (tests → LLM review → human review) stays outside the
+review.** It is a state machine over GitHub events with no judgement in it;
+by [P-1](README.md#principles) that is plain code. It lives in this
+repository since 2026-12-30 ([D-10](README.md#key-decisions)), but not in
+the pi-based agent: the PR state job is a separate workflow with its own
+permissions, calls no model, and waits for every `ai-review/*` check on the
+head, whoever reports it (RP §4.2 "one check per reviewer"). The review's
+obligation is to honour the contract in I-2, and the job relies on nothing
+else of it. A repository that vendors review-process's own state workflow
+must not run both: each would set and remove `review/human` by its own
+rules.
 
 ## I-2 — Contract the bot must honour
 
@@ -96,8 +101,9 @@ contract in I-2.
   [C-9](06-ci-and-security.md#c-9--waiting-for-ci) the bot's check can be
   *skipped* because CI failed. The review process does not move forward
   while CI fails: CI must pass before the LLM review, and the PR never
-  reaches `review/human`, which is the process's last step. The ordering
-  (tests → bots → humans) belongs to the state workflow.
+  reaches `review/human`, which is the process's last step. The PR state
+  job keeps that order (tests → bots → humans): it reads CI itself rather
+  than from the bot's check.
 - **The human-approval request event.** Metrics need one well-defined
   moment when a PR is handed to people
   ([O-1](10-metrics.md#o-1--what-is-measured)). Settled: the first
@@ -106,15 +112,10 @@ contract in I-2.
   timing itself and does not depend on `review-metrics`
   ([Q-19](07-roadmap.md#open-questions),
   [O-3](10-metrics.md#o-3--relation-to-review-metrics)).
-- **Auto-merge (proposed, [R-10](07-roadmap.md#r-10--auto-merge-rules)).**
-  The bot would publish an eligibility verdict per head SHA and still never
-  approve. The approval and the merge (an approving identity and GitHub
-  auto-merge) belong to the state workflow. It would also need a state for
-  "merging without a person" and a definition of how that counts in
-  `review-metrics`.
-  As built (R-10 step 4, bot side only): with `reviewBot.autoMerge.publish`
-  the `ai-review/<name>` check's summary ends with an `Auto-merge (R-10):`
-  block (`head`, `verdict: eligible` or `not eligible`, `rule`, `mode`,
-  `guards`). The state workflow would act only on `verdict: eligible` with
-  `mode: act`, read from the check of the PR's current head, whose
-  conclusion is `success`. Nothing in review-process reads it yet.
+- **Auto-merge ([R-10](07-roadmap.md#r-10--auto-merge-rules)).** Carried
+  out here since 2026-12-30, by the PR state job
+  ([Q-23](07-roadmap.md#open), [Q-102](07-roadmap.md#open)). Nothing
+  approves: where branch protection needs an approving review, the PR goes
+  to people. The process still needs a definition: a PR merged by a rule
+  never gets `review/human`, so its "waiting for people" time does not
+  exist and should be counted apart, not as zero.

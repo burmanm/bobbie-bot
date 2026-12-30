@@ -1,7 +1,7 @@
 /**
  * The few GitHub REST calls the CI jobs make outside the review pipeline
  * (C-4 gate, C-9 waiting for CI, S-9 always-run check completion, C-4
- * label removal).
+ * label removal, R-10 the PR state job).
  *
  * Deliberately small and separate from `src/platform/`: the gate runs
  * before any snapshot exists and needs calls the `Platform` interface does
@@ -12,7 +12,7 @@
  * The token is held by this object only. It is never logged and never
  * appears in an error message.
  */
-import { safeSummary } from "../core/index.ts";
+import { type CommitFact, safeSummary } from "../core/index.ts";
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
   status: number;
@@ -25,8 +25,30 @@ export interface GithubOptions {
   /** owner/name */
   repo: string;
   apiUrl?: string;
+  /** The GraphQL endpoint, on the same host as `apiUrl`; derived from it when not given. */
+  graphqlUrl?: string;
   fetch?: Fetch;
 }
+
+/** One file of a comparison. */
+export interface ComparedFile {
+  path: string;
+  previousPath?: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+/** What `head` adds to `base` since their merge base (GitHub's three-dot comparison). */
+export interface Comparison {
+  mergeBaseSha: string;
+  totalCommits: number;
+  commits: CommitFact[];
+  files: ComparedFile[];
+}
+
+/** GitHub lists at most this many files of a comparison, without saying that it left any out. */
+export const COMPARE_MAX_FILES = 300;
 
 export interface PullSummary {
   number: number;
@@ -119,6 +141,7 @@ export class Github {
   private readonly token: string;
   readonly repo: string;
   private readonly apiUrl: string;
+  private readonly graphqlUrl: string;
   private readonly fetch: Fetch;
 
   constructor(o: GithubOptions) {
@@ -127,6 +150,9 @@ export class Github {
     this.token = o.token;
     this.repo = o.repo;
     this.apiUrl = (o.apiUrl ?? "https://api.github.com").replace(/\/+$/, "");
+    // GitHub Enterprise Server: REST under /api/v3, GraphQL at /api/graphql.
+    this.graphqlUrl = o.graphqlUrl ?? `${this.apiUrl.replace(/\/v3$/, "")}/graphql`;
+    if (new URL(this.graphqlUrl).origin !== new URL(this.apiUrl).origin) throw new Error("the GraphQL endpoint must be on the REST API's host");
     this.fetch = o.fetch ?? (globalThis.fetch as unknown as Fetch);
   }
 
@@ -134,7 +160,10 @@ export class Github {
     const absolute = path.startsWith("https://") || path.startsWith("http://");
     // A pagination link must stay on the API host: the token goes with it.
     if (absolute && !path.startsWith(`${this.apiUrl}/`)) throw new Error(`refusing to send the token to ${new URL(path).host}`);
-    const url = absolute ? path : `${this.apiUrl}${path}`;
+    return this.send(method, absolute ? path : `${this.apiUrl}${path}`, body, accept);
+  }
+
+  private async send(method: string, url: string, body: unknown, accept: string) {
     const init: { method: string; headers: Record<string, string>; body?: string } = {
       method,
       headers: {
@@ -166,6 +195,22 @@ export class Github {
       throw new GithubError(`${method} ${path.replace(/\?.*$/, "")}: HTTP ${res.status}${message ? ` ${message}` : ""}`, res.status);
     }
     return text === "" ? (undefined as T) : (JSON.parse(text) as T);
+  }
+
+  /** One GraphQL request. Errors that come with HTTP 200 are thrown too. */
+  async graphql<T>(query: string, variables: Record<string, unknown>): Promise<T> {
+    const res = await this.send("POST", this.graphqlUrl, { query, variables }, "application/vnd.github+json");
+    const text = await res.text();
+    let r: { data?: T | null; errors?: Array<{ message?: string }>; message?: string } = {};
+    try {
+      r = JSON.parse(text) as typeof r;
+    } catch {
+      // Reported by status below.
+    }
+    if (res.status !== 200) throw new GithubError(`POST graphql: HTTP ${res.status}${r.message ? ` ${r.message}` : ""}`, res.status);
+    if (r.errors !== undefined && r.errors.length > 0) throw new GithubError(`graphql: ${r.errors.map((e) => e.message ?? "unknown error").join("; ").slice(0, 500)}`, res.status);
+    if (r.data === undefined || r.data === null) throw new GithubError("graphql: no data", res.status);
+    return r.data;
   }
 
   private base(): string {
@@ -235,13 +280,20 @@ export class Github {
       .filter((n) => n !== "");
   }
 
-  /** Every check run on the SHA (the latest of each), any name. */
-  async listCheckRuns(sha: string): Promise<Array<{ name: string; status: string; conclusion: string | null; completedAt?: string }>> {
-    const runs = await this.pages<{ name: string; status: string; conclusion: string | null; completed_at?: string | null }>(
+  /** Every check run on the SHA (the latest of each), any name; `ai-review/*` ones with their summary. */
+  async listCheckRuns(sha: string): Promise<Array<{ id: number; name: string; status: string; conclusion: string | null; completedAt?: string; summary?: string }>> {
+    const runs = await this.pages<{ id: number; name: string; status: string; conclusion: string | null; completed_at?: string | null; output?: { summary?: string | null } | null }>(
       `${this.base()}/commits/${encodeURIComponent(sha)}/check-runs?filter=latest&per_page=100`,
       (p) => (p as { check_runs?: never[] }).check_runs,
     );
-    return runs.map((r) => ({ name: r.name, status: r.status, conclusion: r.conclusion, ...(r.completed_at ? { completedAt: r.completed_at } : {}) }));
+    return runs.map((r) => ({
+      id: r.id,
+      name: r.name,
+      status: r.status,
+      conclusion: r.conclusion,
+      ...(r.completed_at ? { completedAt: r.completed_at } : {}),
+      ...(r.name.startsWith("ai-review/") && r.output?.summary ? { summary: r.output.summary } : {}),
+    }));
   }
 
   /** The latest commit status of each context on the SHA. */
@@ -380,6 +432,40 @@ export class Github {
       completed_at: new Date().toISOString(),
       output: safeOutput(output),
     });
+  }
+
+  /** What `head` adds to `base`, both commit SHAs. At most 250 commits and `COMPARE_MAX_FILES` files are listed; the caller compares with the totals. */
+  async compare(base: string, head: string): Promise<Comparison> {
+    type Person = { login?: string } | null;
+    const r = (await this.json<{
+      merge_base_commit?: { sha?: string };
+      total_commits?: number;
+      commits?: Array<{ sha: string; author?: Person; committer?: Person; commit?: { verification?: { verified?: boolean } } }>;
+      files?: Array<{ filename: string; previous_filename?: string; status: string; additions?: number; deletions?: number }>;
+    }>("GET", `${this.base()}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`))!;
+    if (r.merge_base_commit?.sha === undefined) throw new Error(`compare ${base.slice(0, 7)}...${head.slice(0, 7)}: no merge base`);
+    return {
+      mergeBaseSha: r.merge_base_commit.sha,
+      totalCommits: r.total_commits ?? -1,
+      commits: (r.commits ?? []).map((c) => ({ sha: c.sha, author: c.author?.login, committer: c.committer?.login, verified: c.commit?.verification?.verified === true })),
+      files: (r.files ?? []).map((f) => ({
+        path: f.filename,
+        ...(f.previous_filename === undefined ? {} : { previousPath: f.previous_filename }),
+        status: f.status,
+        additions: f.additions ?? 0,
+        deletions: f.deletions ?? 0,
+      })),
+    };
+  }
+
+  /** Merges the PR if its head is still `sha` (HTTP 409 when it is not, 405 when GitHub does not allow the merge). */
+  async mergePull(number: number, sha: string, method: "squash" | "merge", message: string): Promise<void> {
+    await this.json("PUT", `${this.base()}/pulls/${number}/merge`, { sha, merge_method: method, commit_message: message });
+  }
+
+  /** Adds a label to the PR. One that is already on it is not an error. */
+  async addLabel(number: number, label: string): Promise<void> {
+    await this.json("POST", `${this.base()}/issues/${number}/labels`, { labels: [label] });
   }
 
   /** Removes a label from the PR. A label that is already gone is not an error. */

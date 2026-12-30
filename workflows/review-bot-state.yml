@@ -1,0 +1,110 @@
+# review-bot PR state workflow (R-10 step 5, I-1, Q-23).
+#
+# Vendored next to review-bot.yml as .github/workflows/review-bot-state.yml.
+# Takes a PR from "the bots are done" to people or to its merge:
+#
+#   - adds the label review/human once CI passed on the PR's head, every
+#     ai-review/* check finished and no Important thread from a bot is open,
+#     and removes it when that stops being true (a push, a draft);
+#   - merges a PR that an automerge.yaml rule with `mode: act` lets merge,
+#     and that no guard stops: by GitHub auto-merge while the branch still
+#     waits for required checks, else directly. Rules start in shadow, which
+#     only reports.
+#
+# It never approves, holds no model key, and checks out and runs nothing from
+# a PR. Every trigger runs this file from the DEFAULT/BASE branch. Rules,
+# guards and .review/review-bot.yaml are read from the base branch or the
+# rules repository.
+#
+# Configuration (docs/installing.md, "The PR state workflow"):
+#   REVIEW_BOT_STATE           "true" turns it on; anything else is off
+#   REVIEW_BOT_STATE_REQUIRE   the checks that must have passed: "required" (the
+#                              base branch's), or names. Unset: REVIEW_BOT_CI_REQUIRE.
+#                              state.require, then ci.require, in
+#                              .review/review-bot.yaml go over both
+#   REVIEW_BOT_HUMAN_LABEL     default review/human
+#   REVIEW_BOT_NAME, REVIEW_BOT_AGENT_DIR, REVIEW_BOT_AGENT_DIR_REPO,
+#   REVIEW_BOT_RULES_REPO, REVIEW_BOT_RULES_REF, REVIEW_BOT_APP_ID (only to
+#   read the rules repository), REVIEW_BOT_IMAGE   as in review-bot.yml
+name: review-bot-state
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review, converted_to_draft, edited, labeled, unlabeled]
+  # CI and the reviews. Not itself, nor the workflows that change no PR; a
+  # second reviewer (review-bot-<name>) is a review and stays in.
+  workflow_run:
+    workflows: ["**", "!review-bot-state", "!review-bot-harvest", "!review-bot-learn", "!review-bot-console"]
+    types: [completed]
+  status: # CI that reports commit statuses from outside Actions
+  schedule:
+    # The sweep: what no event announces (a resolved thread, an approval) and
+    # events that were lost.
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number; empty looks at every open one
+        type: number
+        required: false
+      dry-run:
+        description: Report what would be done and change nothing
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Runs for one head queue; nothing is cancelled. Each decides from the PR as
+# it is then, so one that is skipped or late does no harm.
+concurrency:
+  group: >-
+    review-bot-state-${{ github.event.pull_request.head.sha
+        || (contains(fromJSON('["pull_request", "pull_request_target", "push"]'), github.event.workflow_run.event) && github.event.workflow_run.head_sha)
+        || github.event.sha
+        || 'sweep' }}
+  cancel-in-progress: false
+
+jobs:
+  state:
+    if: >-
+      vars.REVIEW_BOT_STATE == 'true'
+      && (github.event_name != 'status' || github.event.state != 'pending')
+      && !(contains(fromJSON('["labeled", "unlabeled"]'), github.event.action)
+           && github.event.label.name == (vars.REVIEW_BOT_HUMAN_LABEL || 'review/human'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # Write: to merge under a rule with `mode: act`. With no such rule,
+      # `contents: read` is enough: rules, guards and the diff.
+      contents: write
+      pull-requests: write # the label, auto-merge
+      checks: read # CI and ai-review/* on the head
+      statuses: read
+      actions: read # workflow runs, when a required name is a workflow
+    steps:
+      - name: GitHub App token for the rules repository (R-9, C-5; only with REVIEW_BOT_RULES_REPO and REVIEW_BOT_APP_ID)
+        id: rules-app
+        if: vars.REVIEW_BOT_RULES_REPO != '' && vars.REVIEW_BOT_APP_ID != ''
+        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        with:
+          app-id: ${{ vars.REVIEW_BOT_APP_ID }}
+          private-key: ${{ secrets.REVIEW_BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.REVIEW_BOT_RULES_REPO }}
+          permission-contents: read
+      - name: Hand over to people, or merge under a rule
+        uses: REVIEW_BOT_OWNER/review-bot/action@0000000000000000000000000000000000000000 # set by the sync tool
+        with:
+          command: pr-state
+          token: ${{ github.token }}
+          name: ${{ vars.REVIEW_BOT_NAME || 'main' }}
+          pr: ${{ inputs.pr }}
+          dry-run: ${{ inputs.dry-run }}
+          human-label: ${{ vars.REVIEW_BOT_HUMAN_LABEL }}
+          ci-require: ${{ vars.REVIEW_BOT_STATE_REQUIRE || vars.REVIEW_BOT_CI_REQUIRE }}
+          agent-dir: ${{ vars.REVIEW_BOT_AGENT_DIR }}
+          agent-dir-repo: ${{ vars.REVIEW_BOT_AGENT_DIR_REPO }}
+          rules-repo: ${{ vars.REVIEW_BOT_RULES_REPO != '' && format('{0}/{1}', github.repository_owner, vars.REVIEW_BOT_RULES_REPO) || '' }}
+          rules-ref: ${{ vars.REVIEW_BOT_RULES_REF }}
+          rules-token: ${{ steps.rules-app.outputs.token || github.token }}
+          image: ${{ vars.REVIEW_BOT_IMAGE }}

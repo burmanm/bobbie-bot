@@ -16,6 +16,7 @@
 | Workflow | Trigger | Job |
 |---|---|---|
 | Review | `pull_request_target`: opened, reopened, ready for review, synchronize, labeled; manual dispatch with PR number; when waiting for CI also `workflow_run` completed, `status`, and a schedule ([C-9](#c-9--waiting-for-ci)) | gate → prepare → setup, then pi `/review-bot` |
+| PR state | `pull_request_target`; any CI or review workflow completed (`workflow_run`), `status`; a schedule; manual ([R-10](07-roadmap.md#r-10--auto-merge-rules)) | `review-bot pr-state` → `review/human` label, or the merge under a rule |
 | Harvest | Schedule; PR closed | `review-bot harvest` |
 | Learn | Schedule; manual | `review-bot learn` → report issue, PRs |
 | Eval | Manual; on PRs to the bot's own repository | `review-bot eval` |
@@ -239,6 +240,17 @@ the rules after the gate decides to review. Without the App the gate's
 review job gets the copy as an artifact and no token for the rules
 repository (Q-68).
 
+As built (R-10 step 5, `workflows/review-bot-state.yml`): the PR state job
+is a workflow of its own, off unless `REVIEW_BOT_STATE` is `true`. It acts
+as the job's `GITHUB_TOKEN` with `contents: write` and `pull-requests:
+write` (GitHub asks for both to merge or to turn auto-merge on),
+`checks: read`, `statuses: read` and `actions: read`. No other job has
+`contents: write` on a reviewed repository. It holds no model key, reads
+only GitHub's API and runs nothing from the PR. `GITHUB_TOKEN` cannot get
+past branch protection, and it starts no workflow by what it does: a merge
+by this job, or by auto-merge it turned on, does not run the default
+branch's `push` workflows.
+
 ## C-6 — Model provider
 
 First deployment uses **OpenRouter**, which pi supports natively
@@ -344,5 +356,6 @@ completed, so the CI wait is visible in the metrics
 **Contract.** I-2 #1 still holds: a queued check always ends as
 *success*, *skipped* or *neutral* — by review, by CI failure, or by
 timeout. Whether a PR whose CI failed should move on to people at all is
-the review-process state workflow's call, not the bot's
-([I-5](09-process-integration.md#i-5--gaps-this-exposes-in-review-process-to-raise-there)).
+the PR state job's call, not the review's: it does not
+([Q-17](07-roadmap.md#open-questions),
+[R-10](07-roadmap.md#r-10--auto-merge-rules)).

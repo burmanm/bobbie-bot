@@ -106,7 +106,7 @@ branch ([D-7](README.md#key-decisions)).
 | `.review/<family>-guidelines.md` | vendored from the source-of-truth repo | Rules shared by a family of repositories |
 | `.review/automerge.yaml` (optional) | repo owners | Auto-merge rules ([R-10](07-roadmap.md#r-10--auto-merge-rules)): which PRs a rule would merge. Adds to the rules repository's (R-10 step 1) |
 | `.review/guards.yaml` (optional) | repo owners | Guards for auto-merge rules ([R-10](07-roadmap.md#r-10--auto-merge-rules)): PRs no rule may merge. Adds to the organization's guards and cannot lift them (R-9 step 2) |
-| `.review/review-bot.yaml` (optional) | repo owners | Bot settings only: role→model map, limits, skip rules, authorization label, CI wait. Can only narrow the operator's models and limits (choose among `enabledModels`, lower limits), and can never add providers, endpoints, packages or tools ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
+| `.review/review-bot.yaml` (optional) | repo owners | Bot settings only: role→model map, limits, skip rules, authorization label, CI wait, and the PR state job's label, checks and merge method (`state`, R-10). Can only narrow the operator's models and limits (choose among `enabledModels`, lower limits), and can never add providers, endpoints, packages or tools ([F-7](01-foundation-pi.md#f-7--configuration-follows-pi)) |
 
 - **Per-area `REVIEW.md`:** a `REVIEW.md` in a subdirectory applies to
   changes under it, in addition to the root file.
