@@ -18,6 +18,12 @@
  * move the PR on. CI is judged here rather than read from the check, so a
  * review skipped because CI failed does not reach people (Q-17).
  *
+ * **A review that never reports is not waited for** when a `withoutReview`
+ * rule covers the PR (Q-107): it was to merge without one, and where the
+ * review cannot start at all (Dependabot under some Actions policies) nobody
+ * would hear of a PR the rule cannot merge. CI must then have reported: with
+ * neither, the PR may have been pushed a moment ago.
+ *
  * **How it merges** (Q-102). GitHub accepts auto-merge only on a PR that
  * cannot merge yet, and a rule passes only once the named CI has. So GitHub
  * auto-merge is used while the base branch still waits for other required
@@ -58,6 +64,8 @@ export interface PrStateFacts {
   ci: { state: "passed" | "failed" | "pending" | "none" | "absent"; detail: string };
   /** The bots' checks on this head: every `ai-review/*` one, and the configured reviewer's must exist. */
   check: "missing" | "running" | "completed";
+  /** The `withoutReview` rule that covers this PR, whether or not it can merge it (Q-107): a missing check is then not waited for. */
+  noReviewRule?: string | undefined;
   /** Unresolved threads a bot opened as Important (I-2 #2). */
   openImportant: number;
   /** The verdict on this head; undefined when the repository has no rules. */
@@ -113,7 +121,7 @@ export function decidePrState(f: PrStateFacts): PrStateDecision {
   else if (f.ci.state !== "passed" && f.ci.state !== "absent") waiting.push(`required CI ${f.ci.state === "failed" ? "failed" : "is not finished"}: ${f.ci.detail}`);
   // A rule that may merge now waits for the branch alone: the next check to finish brings the job back.
   if (mayMerge) waiting.push(`rule ${rule.id} lets it merge once the branch's required checks pass: ${f.branchWaitsFor.join(", ")}`);
-  else if (f.check === "missing") waiting.push("the bot's check has not reported on this head");
+  else if (f.check === "missing" && (f.noReviewRule === undefined || f.ci.state === "absent")) waiting.push("the bot's check has not reported on this head");
   if (running) waiting.push("a review is not finished");
   if (f.openImportant > 0) waiting.push(`${f.openImportant} open Important thread${f.openImportant === 1 ? "" : "s"} from a bot`);
 
@@ -123,7 +131,8 @@ export function decidePrState(f: PrStateFacts): PrStateDecision {
   if (waiting.length > 0) return { state: "not-ready", reasons: [...waiting, ...why], label: labelled ? "remove" : "keep", merge, approval };
   // The bots' check finished long after CI would have started: this PR has none.
   const ci = f.ci.state === "absent" ? "no CI ran on this head" : "CI passed";
-  return { state: "human", reasons: [`${ci} and the bots are done`, ...why], label: labelled ? "keep" : "add", merge, approval };
+  const bots = f.check === "missing" ? `rule ${f.noReviewRule} needs no review` : "the bots are done";
+  return { state: "human", reasons: [`${ci} and ${bots}`, ...why], label: labelled ? "keep" : "add", merge, approval };
 }
 
 const MARK = "Review-bot-auto-merge:";

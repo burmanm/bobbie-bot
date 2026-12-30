@@ -1140,7 +1140,9 @@ no key, and is separate from the review.
 
 **It labels a PR `review/human`** when all CI passed on the current head, every
 `ai-review/*` check on it finished (*skipped* and *neutral* count, Q-103)
-and no Important thread from a bot is unresolved. It removes the label when
+and no Important thread from a bot is unresolved. A review that never
+reported is not waited for when a [`withoutReview`](#merging-without-a-review)
+rule lists the PR's author, or matches the PR (Q-107). It removes the label when
 that stops being true, for example on a push. The label is the job's: one
 added by hand is removed again if the PR is not ready.
 

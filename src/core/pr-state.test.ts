@@ -56,6 +56,15 @@ test("people get a PR once CI passed, the bots are done and no Important thread 
   assert.deepEqual(short(facts({ open: false, labels: [LABEL] })), ["closed", "keep", "keep"]);
 });
 
+test("a missing review is not waited for when a withoutReview rule covers the PR; everything else still is (Q-107)", () => {
+  const covered = { check: "missing" as const, noReviewRule: "r" };
+  assert.deepEqual(short(facts(covered)), ["human", "add", "keep"]);
+  assert.deepEqual(decidePrState(facts({ ...covered, verdict: verdict("act"), actProblems: ["it conflicts with the base branch"] })).reasons, ["CI passed and rule r needs no review", "rule r lets it merge, but it conflicts with the base branch"]);
+  assert.deepEqual(short(facts({ ...covered, verdict: verdict("act") })), ["auto-merge", "keep", "merge"]);
+  const not: Array<Partial<PrStateFacts>> = [{ draft: true }, { ci: { state: "pending", detail: "x" } }, { ci: { state: "failed", detail: "x" } }, { ci: { state: "none", detail: "" } }, { ci: { state: "absent", detail: "" } }, { check: "running" }, { openImportant: 1 }];
+  for (const o of not) assert.deepEqual(short(facts({ ...covered, ...o, labels: [LABEL] })), ["not-ready", "remove", "keep"], JSON.stringify(o));
+});
+
 test("only an act rule merges; a shadow rule changes nothing", () => {
   assert.deepEqual(short(facts({ verdict: verdict("shadow") })), ["human", "add", "keep"]);
   assert.deepEqual(short(facts({ verdict: verdict("act", false) })), ["human", "add", "keep"]);

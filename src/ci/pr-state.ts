@@ -373,6 +373,9 @@ async function gather(gh: Github, view: PrView, base: Base, baseTip: string, i: 
     verdictLine = complete ? autoMergeLine(verdict) : `not eligible: ${COMPARE_MAX_FILES} or more files changed, more than GitHub lists`;
   }
 
+  // Q-107. By name, or by every condition: a rule without `authors` says nothing of a PR it does not match.
+  const noReviewRule = (base.rules?.rules ?? []).find((r, n) => r.withoutReview === true && ((r.authors !== undefined && reachable.includes(r)) || verdict?.rules[n]?.eligible === true))?.id;
+
   const allowed: Record<MergeMethod, boolean> = { squash: repo.squashMergeAllowed, merge: repo.mergeCommitAllowed };
   const method = base.mergeMethod === undefined ? MERGE_METHODS.find((m) => allowed[m]) : allowed[base.mergeMethod] ? base.mergeMethod : undefined;
   // Every check the branch requires, `ai-review/*` ones too: GitHub waits for those as well.
@@ -399,6 +402,7 @@ async function gather(gh: Github, view: PrView, base: Base, baseTip: string, i: 
       humanLabel: base.label,
       ci: { state: ciState, detail: nameList(detail) },
       check: running ? "running" : own.has(`${OWN_CHECK_PREFIX}${i.name}`) ? "completed" : "missing",
+      ...(noReviewRule === undefined ? {} : { noReviewRule }),
       openImportant: important.length,
       verdict,
       actProblems,

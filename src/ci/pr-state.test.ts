@@ -162,6 +162,36 @@ describe("a Dependabot bump of go.mod and go.sum", () => {
     ["a conflict", (r) => (r.pulls[7]!.mergeable = "CONFLICTING"), /./],
     ["a draft", (r) => (r.pulls[7]!.draft = true), /./],
   ];
+  test("to people, though no review reports, when the rule names the author but cannot merge the PR (Q-107)", async () => {
+    const people: Array<[string, (r: FakeRepo) => void]> = [
+      ["a conflict", (r) => (r.pulls[7]!.mergeable = "CONFLICTING")],
+      ["another file", (r) => r.comparisons![HEAD]!.files.push({ filename: "main.go", status: "modified" })],
+      ["a foreign commit", (r) => r.comparisons![HEAD]!.commits.unshift({ sha: NEXT, author: "mallory", committer: "mallory", verified: true })],
+      ["a guard", (r) => (r.files![`.review/guards.yaml@${BASE}`] = `guards:\n  - id: hold\n    reason: freeze\n    paths: ["go.mod"]\n`)],
+      ["shadow mode", (r) => (r.files![`.review/automerge.yaml@${BASE}`] = rule({ mode: "shadow" }))],
+    ];
+    for (const [what, change] of people) {
+      const repo = dependabot();
+      change(repo);
+      const { r } = await run(repo);
+      assert.equal(stateOf(r), "human", what);
+      assert.ok(repo.pulls[7]!.labels.includes(LABEL), what);
+    }
+    const failing = dependabot();
+    failing.checks![1]!.conclusion = "failure";
+    assert.equal(stateOf((await run(failing)).r), "not-ready");
+  });
+  test("a rule without authors covers only the PRs it matches: others wait for their review", async () => {
+    const docs = (file: string) => {
+      const repo = dependabot({ rule: `rules:\n  - id: docs\n    withoutReview: true\n    paths: ["docs/**"]\n` });
+      Object.assign(repo.pulls[7]!, { user: { login: "alice" }, association: "MEMBER" });
+      repo.comparisons![HEAD]!.files = [{ filename: file, status: "modified" }];
+      return repo;
+    };
+    assert.equal(stateOf((await run(docs("docs/a.md"))).r), "human");
+    assert.equal(stateOf((await run(docs("main.go"))).r), "not-ready");
+  });
+
   const yes: Array<[string, (r: FakeRepo) => void]> = [
     ["a file its paths allow is added, whatever is in it", (r) => (r.comparisons![HEAD]!.files[1] = { filename: "sub/go.mod", status: "added" })],
     [
@@ -605,7 +635,7 @@ describe("the command", () => {
     assert.equal(ok.code, 0, ok.err);
     assert.ok(!ok.err.includes("secret-token"));
     const text = readFileSync(summary, "utf8");
-    assert.match(text, /#7 aaaaaaa: not-ready/);
+    assert.match(text, /#7 aaaaaaa: human/);
     assert.ok(!text.includes("<b>") && !/^::error/m.test(text));
     assert.equal((await cli(repo, ["--pr", "99"])).code, 1);
     assert.equal((await cli(repo, [])).code, 2);
